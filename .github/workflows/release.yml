@@ -1,6 +1,5 @@
-# Publishes to PyPI when a version tag is pushed. Before the first release:
-#   1. set the final package name, authors, license and URLs in pyproject.toml;
-#   2. add this repository as a trusted publisher for the project on pypi.org
+# Publishes to PyPI when a version tag is pushed. Before the first release,
+#   add this repository as a trusted publisher for the project on pypi.org
 #      (workflow: release.yml, environment: pypi).
 name: release
 

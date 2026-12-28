@@ -4,6 +4,9 @@ version = "0.1.0"
 description = "Generate FastAPI backends (modular monoliths, microservices, AI agents) and scaffold inside them"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Omar Faruk Sazib", email = "ofsazib@gmail.com" }]
 keywords = ["fastapi", "scaffold", "generator", "template", "modular-monolith", "microservice", "ai-agent", "rag", "sqlalchemy", "alembic"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -22,6 +25,10 @@ dependencies = [
     "ruff>=0.8",
     "typer>=0.15",
 ]
+
+[project.urls]
+Repository = "https://github.com/ofsazib/fastkiln"
+Changelog = "https://github.com/ofsazib/fastkiln/blob/main/CHANGELOG.md"
 
 [project.scripts]
 fastkiln = "fastkiln.cli:app"
