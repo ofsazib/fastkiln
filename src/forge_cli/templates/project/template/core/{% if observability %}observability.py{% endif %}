@@ -1,0 +1,30 @@
+"""OpenTelemetry tracing: a span per request and per SQL statement. Off until OTEL_ENABLED is set.
+
+Where the spans go is set with the standard variables, such as OTEL_EXPORTER_OTLP_ENDPOINT.
+"""
+
+from fastapi import FastAPI
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+from core.config import Settings
+from db.engine import get_engine
+
+
+def configure_tracing(
+    app: FastAPI, settings: Settings, processor: SpanProcessor | None = None
+) -> TracerProvider:
+    """Trace the app's requests and the engine's statements. Tests pass their own `processor`."""
+    resource = Resource.create(
+        {"service.name": settings.APP_NAME, "deployment.environment": settings.APP_ENV}
+    )
+    provider = TracerProvider(resource=resource)
+    provider.add_span_processor(processor or BatchSpanProcessor(OTLPSpanExporter()))
+    FastAPIInstrumentor.instrument_app(app, tracer_provider=provider, excluded_urls="health")
+    if processor is None:
+        SQLAlchemyInstrumentor().instrument(engine=get_engine().sync_engine, tracer_provider=provider)
+    return provider

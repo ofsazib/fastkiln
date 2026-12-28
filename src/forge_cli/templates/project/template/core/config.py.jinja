@@ -1,0 +1,70 @@
+"""Settings, read once from the environment and `.env`."""
+
+from functools import lru_cache
+from typing import Literal{% if auth == "jwt" %}, Self{% endif %}
+
+
+{% if auth == "jwt" %}
+from pydantic import model_validator
+{% endif %}
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+{% if auth == "jwt" %}
+_UNSAFE_JWT_SECRET = "change-me-this-secret-is-for-local-development-only"  # noqa: S105
+
+{% endif %}
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    APP_NAME: str = "{{ project_name }}"
+    APP_ENV: Literal["local", "test", "staging", "production"] = "local"
+    DEBUG: bool = False
+    API_PREFIX: str = "/api"
+    LOG_LEVEL: str = "INFO"
+
+    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/{{ project_slug }}"
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 5
+    DB_STATEMENT_TIMEOUT_MS: int = 30_000
+    DB_LOCK_TIMEOUT_MS: int = 5_000
+{% if jobs == "taskiq" %}
+
+    REDIS_URL: str = "redis://localhost:6379/0"
+{% endif %}
+{% if auth == "jwt" %}
+
+    JWT_SECRET: str = _UNSAFE_JWT_SECRET
+    JWT_ACCESS_TTL_SECONDS: int = 15 * 60
+    JWT_REFRESH_TTL_SECONDS: int = 14 * 24 * 60 * 60
+{% elif auth == "gateway" %}
+
+    # The secret the gateway signs the identity headers with.
+    GATEWAY_SECRET: str = ""
+    GATEWAY_MAX_SKEW_SECONDS: int = 60
+{% elif auth == "oidc" %}
+
+    OIDC_ISSUER: str = ""
+    OIDC_AUDIENCE: str = ""
+    # Empty: <issuer>/.well-known/jwks.json
+    OIDC_JWKS_URL: str = ""
+    OIDC_ROLES_CLAIM: str = "roles"
+{% endif %}
+{% if observability %}
+
+    # Tracing is off until this is set; the exporter reads the standard OTEL_EXPORTER_OTLP_* variables.
+    OTEL_ENABLED: bool = False
+{% endif %}
+{% if auth == "jwt" %}
+
+    @model_validator(mode="after")
+    def _refuse_the_development_secret_outside_development(self) -> Self:
+        if self.APP_ENV in {"staging", "production"} and self.JWT_SECRET == _UNSAFE_JWT_SECRET:
+            raise ValueError("Set JWT_SECRET: the built-in development secret is public.")
+        return self
+{% endif %}
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

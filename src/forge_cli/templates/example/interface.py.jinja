@@ -1,0 +1,19 @@
+"""The public face of {{ module }}: the only file (with `dto.py`) other modules may import.
+
+Functions here are async, take the caller's `AsyncSession` plus plain values, and return DTOs,
+never ORM objects. Offer a batch version for lists, so a page never makes one call per row.
+"""
+
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from modules.{{ module }}.dto import NoteDTO
+from modules.{{ module }}.repositories.notes import NoteRepository
+from modules.{{ module }}.services.notes.get_many import GetNotesService
+
+
+async def get_notes(db: AsyncSession, note_ids: list[UUID]) -> list[NoteDTO]:
+    """The notes with these IDs, in no particular order; unknown IDs are left out."""
+    notes = await GetNotesService(notes=NoteRepository()).execute(db, note_ids)
+    return [NoteDTO.model_validate(note, from_attributes=True) for note in notes]

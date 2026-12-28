@@ -1,0 +1,34 @@
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from db.session import transaction
+from shared.queue import broker, enqueue_after_commit
+
+ran: list[int] = []
+
+
+@broker.task
+async def record_task(number: int) -> None:
+    ran.append(number)
+
+
+async def test_a_task_is_sent_only_after_the_commit(db_session: AsyncSession) -> None:
+    ran.clear()
+
+    async with transaction(db_session):
+        enqueue_after_commit(db_session, record_task, 7)
+        assert ran == []
+
+    assert ran == [7]
+
+
+async def test_a_task_is_not_sent_after_a_rollback(db_session: AsyncSession) -> None:
+    ran.clear()
+
+    try:
+        async with transaction(db_session):
+            enqueue_after_commit(db_session, record_task, 7)
+            raise RuntimeError("the request failed")
+    except RuntimeError:
+        pass
+
+    assert ran == []

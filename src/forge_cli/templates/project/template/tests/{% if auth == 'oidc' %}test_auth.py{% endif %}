@@ -1,0 +1,91 @@
+"""Bearer tokens from the OIDC provider are verified: signature, issuer, audience and expiry."""
+
+import time
+from collections.abc import AsyncGenerator
+from typing import Any
+
+import jwt
+import pytest
+import pytest_asyncio
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi import Depends, FastAPI
+from httpx import ASGITransport, AsyncClient
+
+from core.config import get_settings
+from shared.auth import CurrentUser, oidc, require_roles
+from shared.errors.handlers import register_error_handlers
+
+ISSUER = "https://issuer.test/"
+AUDIENCE = "this-api"
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest_asyncio.fixture
+async def api(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[AsyncClient]:
+    monkeypatch.setenv("OIDC_ISSUER", ISSUER)
+    monkeypatch.setenv("OIDC_AUDIENCE", AUDIENCE)
+    get_settings.cache_clear()
+
+    async def provider_key(_token: str) -> Any:  # stands in for the provider's JWKS endpoint
+        return KEY.public_key()
+
+    monkeypatch.setattr(oidc, "signing_key", provider_key)
+    app = FastAPI()
+    register_error_handlers(app)
+
+    @app.get("/me")
+    async def me(user: CurrentUser) -> dict:
+        return {"id": user.id, "email": user.email, "roles": list(user.roles)}
+
+    @app.get("/admin", dependencies=[Depends(require_roles("admin"))])
+    async def admin() -> dict:
+        return {}
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        yield http
+    get_settings.cache_clear()
+
+
+def bearer(key: rsa.RSAPrivateKey = KEY, **changes: Any) -> dict[str, str]:
+    claims = {
+        "sub": "u1",
+        "email": "a@example.com",
+        "roles": ["user"],
+        "iss": ISSUER,
+        "aud": AUDIENCE,
+        "exp": int(time.time()) + 60,
+    } | changes
+    return {"Authorization": f"Bearer {jwt.encode(claims, key, algorithm='RS256')}"}
+
+
+async def test_a_valid_token_identifies_the_caller(api: AsyncClient) -> None:
+    response = await api.get("/me", headers=bearer())
+
+    assert response.status_code == 200
+    assert response.json() == {"id": "u1", "email": "a@example.com", "roles": ["user"]}
+
+
+async def test_no_token_is_401(api: AsyncClient) -> None:
+    response = await api.get("/me")
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthorized"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"aud": "another-api"}, {"iss": "https://someone-else.test/"}, {"exp": int(time.time()) - 60}],
+    ids=["wrong audience", "wrong issuer", "expired"],
+)
+async def test_a_token_that_is_not_for_us_is_401(api: AsyncClient, changes: dict[str, Any]) -> None:
+    assert (await api.get("/me", headers=bearer(**changes))).status_code == 401
+
+
+async def test_a_token_signed_by_another_key_is_401(api: AsyncClient) -> None:
+    assert (await api.get("/me", headers=bearer(OTHER_KEY))).status_code == 401
+
+
+async def test_a_role_guard_is_403_without_the_role(api: AsyncClient) -> None:
+    assert (await api.get("/admin", headers=bearer())).status_code == 403
+    assert (await api.get("/admin", headers=bearer(roles=["admin"]))).status_code == 200

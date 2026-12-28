@@ -1,0 +1,8 @@
+"""Version 1 of the {{ module }} API. A breaking change makes a new `v2/` folder; this one stays as it is."""
+
+from fastapi import APIRouter
+
+from modules.{{ module }}.api.v1.external import router as external_router
+
+router = APIRouter()
+router.include_router(external_router)

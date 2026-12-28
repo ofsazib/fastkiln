@@ -1,0 +1,29 @@
+# {{ module }}
+
+Owns {% if schema %}the Postgres schema `{{ schema }}`{% else %}the tables named `{{ module }}_*`{% endif %} and the routes under `/api/{{ route_prefix }}/v1/`.
+
+| You are writing | It goes in |
+|---|---|
+| A route | `api/v1/external/<resource>.py` (signed-in users); every file there is mounted. For service-to-service or no-login routes, add an `internal/` or `public/` folder like it and include its router in `api/v1/__init__.py`. Thin: parse, call one service, return `ResponseModel`. |
+| How a service is built | `api/deps/<resource>.py`: a provider function and its `Annotated` alias |
+| What a route answers | `api/v1/schemas/<resource>.py`: `<Noun>Read`, `<Noun>ListItem` |
+| What a service takes or returns | `schemas/<resource>.py`: `<Noun>Create`, `<Noun>Update`, `<Noun>Details`, `<Noun>Summary` |
+| A business action | `services/<feature>/<action>.py`: one class `<Verb><Noun>Service`, one `async def execute(...)`. Never commits. |
+| A query or write | `repositories/<aggregate>.py`: `<Aggregate>Repository`. Flushes, never commits. |
+| A table | `models/<aggregate>.py`, on this module's `Base`{% if not schema %}, named `{{ module }}_<noun>`{% endif %}; every file there is imported |
+| Data another module must join | `views.py`: a `Table` for a read-only view created in a migration; re-export it from `interface.py` |
+| An access rule or a pure business rule | `policies.py` (no I/O) |
+| Something another module needs | `interface.py`: async functions that take the caller's session and return DTOs from `dto.py` |
+| An error | `errors.py`: a subclass of a `shared.errors` class with a unique `code` |
+| Background work | `tasks/<name>.py`: takes IDs, opens `unit_of_work()`, calls a service |
+
+Create `policies.py`, `tasks/`, `views.py`, `enums.py` and `constants.py` when the module first needs them.
+
+```bash
+forge add resource {{ module }} invoice number:str amount:decimal memo:text:optional   # every layer, with tests
+forge add service {{ module }} mark_invoice_paid --feature invoices
+forge add task {{ module }} send_reminders
+forge add view {{ module }} invoice --columns id,number
+```
+
+After changing a model: `make revision {% if migrations_per_module %}module={{ module }} {% endif %}m="what changed"`, read the generated file, then `make migrate`.

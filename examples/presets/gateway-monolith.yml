@@ -1,0 +1,9 @@
+# A team convention as data: forge new ../orders-api --preset examples/presets/gateway-monolith.yml
+# Every key is optional; a flag on the command line wins over the file.
+schema: per-module        # per-module | shared
+migrations: per-module    # per-module | project
+auth: gateway             # none | jwt | gateway | oidc
+jobs: taskiq              # none | taskiq
+observability: true
+ci: gitlab                # none | github | gitlab
+python: "3.13"

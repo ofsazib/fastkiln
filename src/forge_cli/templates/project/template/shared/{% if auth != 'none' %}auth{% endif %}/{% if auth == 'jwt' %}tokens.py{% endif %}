@@ -1,0 +1,45 @@
+"""Issue and read this service's own JWTs: a short-lived access token and a longer-lived refresh token."""
+
+from collections.abc import Sequence
+from datetime import timedelta
+from typing import Any, Literal
+
+import jwt
+
+from core.config import get_settings
+from shared.errors import UnauthorizedError
+from shared.time import utcnow
+
+ALGORITHM = "HS256"
+TokenKind = Literal["access", "refresh"]
+
+
+def issue_token(*, subject: str, kind: TokenKind, email: str | None = None, roles: Sequence[str] = ()) -> str:
+    settings = get_settings()
+    lifetime = settings.JWT_ACCESS_TTL_SECONDS if kind == "access" else settings.JWT_REFRESH_TTL_SECONDS
+    now = utcnow()
+    claims: dict[str, Any] = {
+        "sub": subject,
+        "typ": kind,
+        "iat": now,
+        "exp": now + timedelta(seconds=lifetime),
+    }
+    if kind == "access":  # a refresh token only names the user; roles are read again when it is used
+        claims |= {"email": email, "roles": list(roles)}
+    return jwt.encode(claims, get_settings().JWT_SECRET, algorithm=ALGORITHM)
+
+
+def read_token(token: str, kind: TokenKind) -> dict[str, Any]:
+    """The claims of a valid, unexpired token of this kind; anything else is `UnauthorizedError`."""
+    try:
+        claims = jwt.decode(
+            token,
+            get_settings().JWT_SECRET,
+            algorithms=[ALGORITHM],
+            options={"require": ["sub", "exp", "typ"]},
+        )
+    except jwt.PyJWTError as error:
+        raise UnauthorizedError("Invalid or expired token") from error
+    if claims["typ"] != kind:
+        raise UnauthorizedError("Invalid or expired token")
+    return claims

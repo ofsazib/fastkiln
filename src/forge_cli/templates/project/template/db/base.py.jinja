@@ -1,0 +1,59 @@
+"""The root model class, the naming convention and the mixins every module's models use."""
+
+from datetime import datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import DateTime, MetaData, Uuid, func, text
+from sqlalchemy.ext.asyncio import AsyncAttrs
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+# `_N_` names every column of a multi-column constraint, so two constraints that start with the
+# same column don't collide.
+NAMING = {
+    "ix": "ix_%(column_0_N_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+
+{% if schema_strategy == "per_module" %}
+# Each module's tables live in the Postgres schema named after the module.
+SCHEMA_PER_MODULE: bool = True
+
+
+def module_metadata(module: str) -> MetaData:
+    """The MetaData for one module's models: its own schema, the shared naming convention."""
+    return MetaData(schema=module, naming_convention=NAMING, info={"module": module})
+{% else %}
+# Every module's tables live in one schema; a table's name starts with its module's name.
+SCHEMA_PER_MODULE: bool = False
+
+
+def module_metadata(module: str) -> MetaData:
+    """The MetaData for one module's models. Name every table `<module>_<noun>`."""
+    return MetaData(naming_convention=NAMING, info={"module": module})
+{% endif %}
+
+
+class ModelBase(AsyncAttrs, DeclarativeBase):
+    """Abstract root. Each module declares its own `Base(ModelBase)` with its own metadata."""
+
+    __abstract__ = True
+    # Server-side values (created_at, updated_at) are loaded on flush. Without this, reading one
+    # after a flush is a lazy load, which fails under async.
+    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012
+
+
+class UUIDPrimaryKeyMixin:
+    id: Mapped[UUID] = mapped_column(
+        Uuid, primary_key=True, default=uuid4, server_default=text("gen_random_uuid()")
+    )
+
+
+class TimestampMixin:
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

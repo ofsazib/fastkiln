@@ -1,0 +1,27 @@
+"""Startup and shutdown of the process-wide resources."""
+
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from db.engine import dispose_engine, get_engine
+{% if jobs == "taskiq" %}
+from shared.queue import broker
+{% endif %}
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+    get_engine()
+{% if jobs == "taskiq" %}
+    # The API only sends tasks; a worker process starts its own broker.
+    if not broker.is_worker_process:
+        await broker.startup()
+{% endif %}
+    yield
+{% if jobs == "taskiq" %}
+    if not broker.is_worker_process:
+        await broker.shutdown()
+{% endif %}
+    await dispose_engine()

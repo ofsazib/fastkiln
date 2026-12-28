@@ -1,0 +1,17 @@
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from modules.{{ module }}.errors import {{ R }}NotFoundError
+from modules.{{ module }}.repositories.{{ rs }} import {{ R }}Repository
+
+
+class Delete{{ R }}Service:
+    def __init__(self, {{ rs }}: {{ R }}Repository) -> None:
+        self.{{ rs }} = {{ rs }}
+
+    async def execute(self, db: AsyncSession, {{ r }}_id: UUID) -> None:
+        {{ r }} = await self.{{ rs }}.get(db, {{ r }}_id)
+        if {{ r }} is None:
+            raise {{ R }}NotFoundError
+        await self.{{ rs }}.delete(db, {{ r }})

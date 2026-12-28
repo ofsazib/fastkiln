@@ -1,0 +1,47 @@
+{% for line in schema_imports %}
+{{ line }}
+{% endfor %}
+
+
+class {{ R }}Create(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+{% for field in fields %}
+    {{ field.create_line }}
+{% endfor %}
+
+
+class {{ R }}Update(BaseModel):
+    """A partial update: only the fields that were sent change."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+{% for field in fields %}
+    {{ field.update_line }}
+{% endfor %}
+{% if required_first %}
+
+{{ validator }}
+    @classmethod
+    def _may_be_left_out_but_not_null(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("may not be null")
+        return value
+{% endif %}
+
+
+class {{ R }}Summary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+{% for field in summary_fields %}
+    {{ field.read_line }}
+{% endfor %}
+    created_at: datetime
+
+
+class {{ R }}Details({{ R }}Summary):
+{% for field in detail_fields %}
+    {{ field.read_line }}
+{% endfor %}
+    updated_at: datetime

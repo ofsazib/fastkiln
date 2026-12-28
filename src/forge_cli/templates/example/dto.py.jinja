@@ -1,0 +1,12 @@
+"""What `interface.py` returns. Plain data: no ORM objects cross a module line."""
+
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+
+class NoteDTO(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: UUID
+    title: str

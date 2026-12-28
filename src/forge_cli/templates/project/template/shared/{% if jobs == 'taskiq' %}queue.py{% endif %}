@@ -1,0 +1,43 @@
+"""The background-job broker (TaskIQ on Redis), and the one way to send a job from a request.
+
+A task lives in `modules/<module>/tasks/<name>.py`:
+
+    @broker.task
+    async def send_receipt_task(invoice_id: UUID) -> None:
+        async with unit_of_work() as db:
+            await SendReceiptService(...).execute(db, invoice_id)
+
+Send it with `enqueue_after_commit(db, send_receipt_task, invoice.id)`, so the job never runs
+for data that was rolled back. Pass IDs, never objects: the data may change before the job runs.
+"""
+
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+from taskiq import AsyncBroker, AsyncTaskiqDecoratedTask, InMemoryBroker
+from taskiq_redis import RedisAsyncResultBackend, RedisStreamBroker
+
+from core.config import get_settings
+from db.session import after_commit
+
+
+def _broker() -> AsyncBroker:
+    settings = get_settings()
+    if settings.APP_ENV == "test":  # a task runs in the test's own process, and is done when `kiq` returns
+        return InMemoryBroker(await_inplace=True)
+    results: RedisAsyncResultBackend[Any] = RedisAsyncResultBackend(
+        redis_url=settings.REDIS_URL, result_ex_time=3600
+    )
+    return RedisStreamBroker(url=settings.REDIS_URL).with_result_backend(results)
+
+
+broker = _broker()
+
+
+def enqueue_after_commit(session: AsyncSession, task: AsyncTaskiqDecoratedTask[Any, Any], *args: Any) -> None:
+    """Send `task(*args)` to the workers once the session's transaction has committed."""
+
+    async def send() -> None:
+        await task.kiq(*args)
+
+    after_commit(session, send)

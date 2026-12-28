@@ -1,0 +1,16 @@
+from uuid import uuid4
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from modules.{{ module }} import interface
+from modules.{{ module }}.repositories.notes import NoteRepository
+from modules.{{ module }}.schemas.notes import NoteCreate
+from modules.{{ module }}.services.notes.create import CreateNoteService
+
+
+async def test_get_notes_returns_dtos_and_skips_unknown_ids(db_session: AsyncSession) -> None:
+    created = await CreateNoteService(notes=NoteRepository()).execute(db_session, NoteCreate(title="Shared"))
+
+    notes = await interface.get_notes(db_session, [created.id, uuid4()])
+
+    assert [(note.id, note.title) for note in notes] == [(created.id, "Shared")]

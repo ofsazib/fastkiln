@@ -1,0 +1,70 @@
+"""The dependencies routes use to know and to limit who is calling."""
+
+from collections.abc import Callable
+from typing import Annotated
+
+{% if auth == "gateway" %}
+from fastapi import Depends, Header
+{% else %}
+from fastapi import Depends
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+{% endif %}
+
+from shared.auth.context import UserContext
+{% if auth == "gateway" %}
+from shared.auth.gateway import verify_identity
+{% elif auth == "oidc" %}
+from shared.auth.oidc import verify_token
+{% else %}
+from shared.auth.tokens import read_token
+{% endif %}
+from shared.errors import ForbiddenError{% if auth != "gateway" %}, UnauthorizedError{% endif %}
+
+
+{% if auth == "gateway" %}
+
+async def get_current_user(
+    user_id: Annotated[str | None, Header(alias="x-user-id")] = None,
+    email: Annotated[str | None, Header(alias="x-user-email")] = None,
+    roles: Annotated[str | None, Header(alias="x-user-roles")] = None,
+    timestamp: Annotated[str | None, Header(alias="x-auth-timestamp")] = None,
+    signature: Annotated[str | None, Header(alias="x-auth-signature")] = None,
+) -> UserContext:
+    """The caller named by the gateway's identity headers, once their signature is verified."""
+    return verify_identity(
+        user_id=user_id, email=email, roles=roles, timestamp=timestamp, signature=signature
+    )
+{% else %}
+_bearer = HTTPBearer(auto_error=False)
+
+
+async def get_current_user(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> UserContext:
+    """The caller named by the bearer token, once the token is verified."""
+    if credentials is None:
+        raise UnauthorizedError
+{% if auth == "oidc" %}
+    return await verify_token(credentials.credentials)
+{% else %}
+    claims = read_token(credentials.credentials, "access")
+    return UserContext(id=claims["sub"], email=claims.get("email"), roles=tuple(claims.get("roles", ())))
+{% endif %}
+{% endif %}
+
+
+CurrentUser = Annotated[UserContext, Depends(get_current_user)]
+
+
+def require_roles(*roles: str) -> Callable[[UserContext], UserContext]:
+    """A dependency that lets through only a caller with one of these roles.
+
+    `dependencies=[Depends(require_roles("admin"))]` on a route or a router.
+    """
+
+    def guard(user: CurrentUser) -> UserContext:
+        if not user.has_any_role(*roles):
+            raise ForbiddenError
+        return user
+
+    return guard

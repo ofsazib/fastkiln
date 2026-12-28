@@ -1,0 +1,50 @@
+import json
+import logging
+
+import pytest
+import structlog
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+from core import context
+from core.config import Settings
+from core.logging import configure_logging
+from core.observability import configure_tracing
+
+
+def test_logs_are_json_lines_with_the_request_id(capsys: pytest.CaptureFixture[str]) -> None:
+    previous = logging.getLogger().handlers
+    configure_logging(Settings(APP_ENV="test"))
+    token = context.request_id.set("req-1")
+    try:
+        structlog.get_logger("billing").info("invoice_paid", invoice_id="i-1")
+        logging.getLogger("uvicorn").warning("from the standard library")
+    finally:
+        context.request_id.reset(token)
+        logging.getLogger().handlers = previous
+
+    first, second = (json.loads(line) for line in capsys.readouterr().err.strip().splitlines())
+    assert first["event"] == "invoice_paid"
+    assert first["invoice_id"] == "i-1"
+    assert first["request_id"] == "req-1"
+    assert first["level"] == "info"
+    assert second["event"] == "from the standard library"
+    assert second["request_id"] == "req-1"
+
+
+async def test_a_request_is_traced() -> None:
+    spans = InMemorySpanExporter()
+    app = FastAPI()
+
+    @app.get("/things/{thing_id}")
+    async def thing(thing_id: int) -> dict:
+        return {"id": thing_id}
+
+    configure_tracing(app, Settings(APP_ENV="test"), processor=SimpleSpanProcessor(spans))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        await http.get("/things/7")
+
+    names = [span.name for span in spans.get_finished_spans()]
+    assert "GET /things/{thing_id}" in names

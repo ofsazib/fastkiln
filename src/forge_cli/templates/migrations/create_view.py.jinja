@@ -1,0 +1,34 @@
+"""publish {{ view }}
+
+Revision ID: {{ revision }}
+Revises:{% if down_revision %} {{ down_revision }}{% endif %}
+
+Create Date: {{ created }}
+"""
+
+from collections.abc import Sequence
+
+from alembic import op
+
+revision: str = "{{ revision }}"
+down_revision: str | None = {% if down_revision %}"{{ down_revision }}"{% else %}None{% endif %}
+
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+
+def upgrade() -> None:
+{% if view_schema %}
+    op.execute("CREATE SCHEMA IF NOT EXISTS {{ view_schema }}")
+{% endif %}
+    op.execute(
+        """
+        CREATE VIEW {{ view }} AS
+        SELECT {{ columns }}
+        FROM {{ source }}
+        """
+    )
+
+
+def downgrade() -> None:
+    op.execute("DROP VIEW {{ view }}")

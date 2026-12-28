@@ -1,0 +1,104 @@
+"""Fixtures for every test: a real Postgres, migrated once, and a transaction rolled back per test."""
+
+import os
+
+# Set before the app is imported: settings are read once, and a test must never reach a real service.
+os.environ["APP_ENV"] = "test"
+
+from collections.abc import AsyncGenerator, Iterator
+
+import pytest
+import pytest_asyncio
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+from core.app import create_app
+from core.config import get_settings
+from db.engine import dispose_engine, get_engine
+from db.session import AppSession, get_async_db, transaction
+from migrations import upgrade_all
+{% if auth != "none" %}
+from shared.auth import UserContext, get_current_user
+{% endif %}
+
+
+@pytest.fixture(scope="session")
+def database_url() -> Iterator[str]:
+    """TEST_DATABASE_URL when set; otherwise a throwaway Postgres container."""
+    url = os.environ.get("TEST_DATABASE_URL")
+    if url:
+        yield url
+        return
+    from testcontainers.community.postgres import PostgresContainer
+
+    with PostgresContainer("postgres:17-alpine", driver="asyncpg") as postgres:
+        yield postgres.get_connection_url()
+
+
+@pytest_asyncio.fixture(scope="session")
+async def engine(database_url: str) -> AsyncGenerator[AsyncEngine]:
+    os.environ["DATABASE_URL"] = database_url
+    get_settings.cache_clear()
+    get_engine.cache_clear()
+    await upgrade_all()
+    yield get_engine()
+    await dispose_engine()
+
+
+@pytest_asyncio.fixture
+async def db_session(engine: AsyncEngine) -> AsyncGenerator[AsyncSession]:
+    """A session inside a transaction that is rolled back after the test.
+
+    A commit inside the test only releases a savepoint, so nothing reaches other tests.
+    """
+    async with engine.connect() as connection:
+        outer = await connection.begin()
+        session = AsyncSession(
+            bind=connection,
+            expire_on_commit=False,
+            autoflush=False,
+            join_transaction_mode="create_savepoint",
+            sync_session_class=AppSession,
+        )
+        try:
+            yield session
+        finally:
+            await session.close()
+            await outer.rollback()
+
+
+def _app(db_session: AsyncSession) -> FastAPI:
+    """The app, with its requests using the test's session."""
+    app = create_app()
+
+    async def use_test_session() -> AsyncGenerator[AsyncSession]:
+        async with transaction(db_session):
+            yield db_session
+
+    app.dependency_overrides[get_async_db] = use_test_session
+    return app
+
+
+@pytest_asyncio.fixture
+async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient]:
+    """An HTTP client on the app{% if auth != "none" %}, not signed in{% endif %}."""
+    async with AsyncClient(transport=ASGITransport(app=_app(db_session)), base_url="http://test") as http:
+        yield http
+{% if auth != "none" %}
+
+
+@pytest.fixture
+def user() -> UserContext:
+    """The caller `authed_client` is signed in as. Override it in a test module to change roles."""
+    return UserContext(id="00000000-0000-4000-8000-000000000001", email="user@example.com", roles=("user",))
+
+
+@pytest_asyncio.fixture
+async def authed_client(db_session: AsyncSession, user: UserContext) -> AsyncGenerator[AsyncClient]:
+    """An HTTP client on the app, signed in as `user` without going through the real auth check."""
+    app = _app(db_session)
+    app.dependency_overrides[get_current_user] = lambda: user
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        yield http
+{% endif %}

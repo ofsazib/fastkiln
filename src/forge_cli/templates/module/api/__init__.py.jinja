@@ -1,0 +1,8 @@
+"""The HTTP edge of {{ module }}. `router` is mounted at /api/{{ route_prefix }}; each version is a folder."""
+
+from fastapi import APIRouter
+
+from modules.{{ module }}.api.v1 import router as v1_router
+
+router = APIRouter()
+router.include_router(v1_router, prefix="/v1")

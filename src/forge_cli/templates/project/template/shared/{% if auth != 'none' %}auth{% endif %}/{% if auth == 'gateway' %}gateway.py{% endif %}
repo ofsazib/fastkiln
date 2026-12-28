@@ -1,0 +1,48 @@
+"""Identity headers set by the gateway, trusted only with a valid signature.
+
+The gateway authenticates the caller, then sends:
+
+    x-user-id, x-user-email (may be empty), x-user-roles (comma-separated, may be empty),
+    x-auth-timestamp (Unix seconds), x-auth-signature (see `sign_identity`)
+
+Without the signature anyone who can reach this service could claim to be anyone.
+"""
+
+import hashlib
+import hmac
+import time
+
+from core.config import get_settings
+from shared.auth.context import UserContext
+from shared.errors import UnauthorizedError
+
+
+def sign_identity(*, secret: str, user_id: str, email: str, roles: str, timestamp: str) -> str:
+    """HMAC-SHA256, as hex, over the four values joined by newlines. The gateway computes the same."""
+    message = "\n".join([user_id, email, roles, timestamp]).encode()
+    return hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
+
+
+def verify_identity(
+    *, user_id: str | None, email: str | None, roles: str | None, timestamp: str | None, signature: str | None
+) -> UserContext:
+    settings = get_settings()
+    if not (settings.GATEWAY_SECRET and user_id and timestamp and signature):
+        raise UnauthorizedError
+    expected = sign_identity(
+        secret=settings.GATEWAY_SECRET,
+        user_id=user_id,
+        email=email or "",
+        roles=roles or "",
+        timestamp=timestamp,
+    )
+    if not hmac.compare_digest(expected, signature):
+        raise UnauthorizedError
+    # A captured request can't be replayed later.
+    if not timestamp.isdecimal() or abs(time.time() - int(timestamp)) > settings.GATEWAY_MAX_SKEW_SECONDS:
+        raise UnauthorizedError
+    return UserContext(
+        id=user_id,
+        email=email or None,
+        roles=tuple(role.strip() for role in (roles or "").split(",") if role.strip()),
+    )

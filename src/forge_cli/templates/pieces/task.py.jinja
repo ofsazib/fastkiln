@@ -1,0 +1,13 @@
+from db.session import unit_of_work
+{% if taskiq %}
+from shared.queue import broker
+{% endif %}
+
+
+{% if taskiq %}
+@broker.task
+{% endif %}
+async def {{ function }}() -> None:
+    """Background work. Takes IDs, never objects: the data may change before this runs."""
+    async with unit_of_work() as db:
+        raise NotImplementedError(f"call a service with {db}")

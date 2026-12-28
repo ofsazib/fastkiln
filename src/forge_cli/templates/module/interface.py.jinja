@@ -1,0 +1,5 @@
+"""The public face of {{ module }}: the only file (with `dto.py`) other modules may import.
+
+Functions here are async, take the caller's `AsyncSession` plus plain values, and return DTOs,
+never ORM objects. Offer a batch version for lists, so a page never makes one call per row.
+"""

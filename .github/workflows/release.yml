@@ -1,0 +1,23 @@
+# Publishes to PyPI when a version tag is pushed. Before the first release:
+#   1. set the final package name, authors, license and URLs in pyproject.toml;
+#   2. add this repository as a trusted publisher for the project on pypi.org
+#      (workflow: release.yml, environment: pypi).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write  # trusted publishing: no API token is stored
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: uv run pytest
+      - run: uv build
+      - run: uv publish

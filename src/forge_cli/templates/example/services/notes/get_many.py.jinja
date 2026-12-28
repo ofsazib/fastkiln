@@ -1,0 +1,15 @@
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from modules.{{ module }}.repositories.notes import NoteRepository
+from modules.{{ module }}.schemas.notes import NoteSummary
+
+
+class GetNotesService:
+    def __init__(self, notes: NoteRepository) -> None:
+        self.notes = notes
+
+    async def execute(self, db: AsyncSession, note_ids: list[UUID]) -> list[NoteSummary]:
+        notes = await self.notes.get_many(db, note_ids)
+        return [NoteSummary.model_validate(note) for note in notes]

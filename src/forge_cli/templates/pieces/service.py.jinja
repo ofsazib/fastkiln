@@ -1,0 +1,8 @@
+from sqlalchemy.ext.asyncio import AsyncSession
+
+
+class {{ cls }}:
+    """One use case. Takes what it needs in `__init__` (repositories, clients); never commits."""
+
+    async def execute(self, db: AsyncSession) -> None:
+        raise NotImplementedError

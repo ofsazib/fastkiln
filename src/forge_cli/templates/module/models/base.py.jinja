@@ -1,0 +1,11 @@
+from db.base import ModelBase, module_metadata
+
+
+class Base(ModelBase):
+    """The base of every model in this module.
+{%- if schema %} Its tables live in the `{{ schema }}` schema.
+{%- else %} Name every table `{{ module }}_<noun>`.
+{%- endif %}"""
+
+    __abstract__ = True
+    metadata = module_metadata("{{ module }}")

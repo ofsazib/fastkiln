@@ -1,0 +1,99 @@
+from uuid import uuid4
+
+from httpx import AsyncClient
+
+URL = "/api/{{ route_prefix }}/v1/{{ route }}"
+PAYLOAD = {
+{% for field in fields %}
+    "{{ field.name }}": {{ field.sample }},
+{% endfor %}
+}
+CHANGE = {"{{ fields[0].name }}": {{ fields[0].other_sample }}}
+
+
+async def create_{{ r }}({{ client }}: AsyncClient) -> dict:
+    response = await {{ client }}.post(URL, json=PAYLOAD)
+    assert response.status_code == 201, response.text
+    return response.json()["data"]
+
+
+async def test_create_returns_the_{{ r }}({{ client }}: AsyncClient) -> None:
+    {{ r }} = await create_{{ r }}({{ client }})
+
+    assert {{ r }} == {
+        **PAYLOAD,
+        "id": {{ r }}["id"],
+        "created_at": {{ r }}["created_at"],
+        "updated_at": {{ r }}["updated_at"],
+    }
+    assert {{ r }}["id"]
+    assert {{ r }}["created_at"]
+
+
+{% if auth %}
+async def test_{{ rs }}_need_a_signed_in_user(client: AsyncClient) -> None:
+    assert (await client.get(URL)).status_code == 401
+    assert (await client.post(URL, json=PAYLOAD)).status_code == 401
+
+
+{% endif %}
+async def test_create_refuses_unknown_fields({{ client }}: AsyncClient) -> None:
+    response = await {{ client }}.post(URL, json={**PAYLOAD, "no_such_field": 1})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_get_returns_the_{{ r }}({{ client }}: AsyncClient) -> None:
+    {{ r }} = await create_{{ r }}({{ client }})
+
+    response = await {{ client }}.get(f"{URL}/{{ '{' }}{{ r }}['id']{{ '}' }}")
+
+    assert response.status_code == 200
+    assert response.json()["data"] == {{ r }}
+
+
+async def test_get_unknown_{{ r }}_is_404_with_its_code({{ client }}: AsyncClient) -> None:
+    response = await {{ client }}.get(f"{URL}/{uuid4()}")
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "{{ module }}_{{ r }}_not_found"
+
+
+async def test_list_pages_the_{{ rs }}({{ client }}: AsyncClient) -> None:
+    for _ in range(3):
+        await create_{{ r }}({{ client }})
+
+    response = await {{ client }}.get(URL, params={"size": 2})
+
+    page = response.json()["data"]
+    assert response.status_code == 200
+    assert page["total"] == 3
+    assert len(page["items"]) == 2
+
+
+async def test_update_changes_only_the_fields_sent({{ client }}: AsyncClient) -> None:
+    {{ r }} = await create_{{ r }}({{ client }})
+
+    response = await {{ client }}.patch(f"{URL}/{{ '{' }}{{ r }}['id']{{ '}' }}", json=CHANGE)
+
+    updated = response.json()["data"]
+    assert response.status_code == 200
+    assert updated == {**{{ r }}, **CHANGE, "updated_at": updated["updated_at"]}
+{% if required_first %}
+
+
+async def test_update_refuses_null_for_a_required_field({{ client }}: AsyncClient) -> None:
+    {{ r }} = await create_{{ r }}({{ client }})
+
+    response = await {{ client }}.patch(f"{URL}/{{ '{' }}{{ r }}['id']{{ '}' }}", json={"{{ required_first }}": None})
+
+    assert response.status_code == 422
+{% endif %}
+
+
+async def test_delete_removes_the_{{ r }}({{ client }}: AsyncClient) -> None:
+    {{ r }} = await create_{{ r }}({{ client }})
+
+    assert (await {{ client }}.delete(f"{URL}/{{ '{' }}{{ r }}['id']{{ '}' }}")).status_code == 200
+    assert (await {{ client }}.get(f"{URL}/{{ '{' }}{{ r }}['id']{{ '}' }}")).status_code == 404

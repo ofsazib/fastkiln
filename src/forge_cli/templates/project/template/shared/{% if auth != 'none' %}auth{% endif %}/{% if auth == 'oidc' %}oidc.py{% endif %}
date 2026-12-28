@@ -1,0 +1,44 @@
+"""Bearer tokens issued by an external OIDC provider, verified with the keys it publishes (JWKS)."""
+
+import asyncio
+from functools import lru_cache
+from typing import Any
+
+import jwt
+
+from core.config import get_settings
+from shared.auth.context import UserContext
+from shared.errors import UnauthorizedError
+
+ALGORITHMS = ["RS256", "ES256"]
+
+
+@lru_cache(maxsize=1)
+def _keys() -> jwt.PyJWKClient:
+    settings = get_settings()
+    url = settings.OIDC_JWKS_URL or f"{settings.OIDC_ISSUER.rstrip('/')}/.well-known/jwks.json"
+    return jwt.PyJWKClient(url, cache_keys=True, lifespan=3600, timeout=5)
+
+
+async def signing_key(token: str) -> Any:
+    """The provider's public key for this token. The lookup is a blocking HTTP call, cached for an hour."""
+    return (await asyncio.to_thread(_keys().get_signing_key_from_jwt, token)).key
+
+
+async def verify_token(token: str) -> UserContext:
+    settings = get_settings()
+    try:
+        claims = jwt.decode(
+            token,
+            await signing_key(token),
+            algorithms=ALGORITHMS,
+            audience=settings.OIDC_AUDIENCE,
+            issuer=settings.OIDC_ISSUER,
+            options={"require": ["sub", "exp", "iss", "aud"]},
+        )
+    except jwt.PyJWTError as error:
+        raise UnauthorizedError("Invalid or expired token") from error
+    roles = claims.get(settings.OIDC_ROLES_CLAIM, ())
+    if isinstance(roles, str):
+        roles = roles.split()
+    return UserContext(id=claims["sub"], email=claims.get("email"), roles=tuple(roles))

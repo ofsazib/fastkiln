@@ -1,0 +1,20 @@
+{% for line in read_imports %}
+{{ line }}
+{% endfor %}
+
+
+class {{ R }}ListItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+{% for field in summary_fields %}
+    {{ field.read_line }}
+{% endfor %}
+    created_at: datetime
+
+
+class {{ R }}Read({{ R }}ListItem):
+{% for field in detail_fields %}
+    {{ field.read_line }}
+{% endfor %}
+    updated_at: datetime

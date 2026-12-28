@@ -1,0 +1,38 @@
+"""create {{ table }}
+
+Revision ID: {{ revision }}
+Revises:{% if down_revision %} {{ down_revision }}{% endif %}
+
+Create Date: {{ created }}
+"""
+
+from collections.abc import Sequence
+
+import sqlalchemy as sa
+from alembic import op
+
+revision: str = "{{ revision }}"
+down_revision: str | None = {% if down_revision %}"{{ down_revision }}"{% else %}None{% endif %}
+
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+
+def upgrade() -> None:
+    op.create_table(
+        "{{ table }}",
+        sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
+{% for field in fields %}
+        {{ field.migration_line }}
+{% endfor %}
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_{{ table }}")),
+{% if schema %}
+        schema="{{ schema }}",
+{% endif %}
+    )
+
+
+def downgrade() -> None:
+    op.drop_table("{{ table }}"{% if schema %}, schema="{{ schema }}"{% endif %})

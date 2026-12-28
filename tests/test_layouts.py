@@ -1,0 +1,205 @@
+"""End to end, across the database layouts and the auth, jobs and observability options:
+generate a project, use every generator,
+run the project's own checks, then drive its migrations against a real Postgres.
+
+Needs Docker. Run with `pytest -m e2e`.
+"""
+
+import os
+import subprocess
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from forge_cli.cli import app
+
+pytestmark = pytest.mark.e2e
+runner = CliRunner()
+
+# (schema, migrations, auth, jobs, observability).
+# Every layout, and every choice of each option, appears at least once.
+CASES = [
+    ("per-module", "per-module", "jwt", "taskiq", True),
+    ("per-module", "project", "gateway", "none", False),
+    ("shared", "project", "jwt", "taskiq", False),
+    ("shared", "per-module", "oidc", "none", True),
+    ("per-module", "per-module", "none", "none", False),
+]
+
+# One field of every type, and both kinds of optional field.
+FIELDS = [
+    "number:str",
+    "amount:decimal",
+    "paid:bool",
+    "due:date",
+    "issued_at:datetime",
+    "ref:uuid",
+    "qty:int",
+    "rate:float",
+    "memo:text:optional",
+    "nickname:str:optional",
+]
+
+# A model written by hand, as a developer would after the generators have run.
+MODEL = """\
+from sqlalchemy import String
+from sqlalchemy.orm import Mapped, mapped_column
+
+from db.base import TimestampMixin, UUIDPrimaryKeyMixin
+from modules.billing.models.base import Base
+
+
+class {cls}(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "{table}"
+
+    reference: Mapped[str] = mapped_column(String(50), unique=True)
+"""
+
+
+def sh(
+    *command: str, cwd: Path | None = None, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
+    env = {key: value for key, value in (env or os.environ).items() if key != "VIRTUAL_ENV"}
+    return subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, check=False)
+
+
+def ok(done: subprocess.CompletedProcess) -> str:
+    assert done.returncode == 0, f"{done.args}\n{done.stdout[-3000:]}\n{done.stderr[-3000:]}"
+    return done.stdout + done.stderr
+
+
+@pytest.fixture(scope="module")
+def postgres() -> Iterator[tuple[str, int]]:
+    """A throwaway Postgres container: (container id, host port)."""
+    container = ok(
+        sh("docker", "run", "-d", "-P", "-e", "POSTGRES_PASSWORD=postgres", "postgres:17-alpine")
+    ).strip()
+    try:
+        port = int(ok(sh("docker", "port", container, "5432/tcp")).splitlines()[0].rsplit(":", 1)[1])
+        for _ in range(60):
+            if sh("docker", "exec", container, "pg_isready", "-U", "postgres").returncode == 0:
+                break
+            time.sleep(0.5)
+        time.sleep(1)
+        yield container, port
+    finally:
+        sh("docker", "rm", "-f", container)
+
+
+@pytest.mark.parametrize(
+    ("schema", "migrations", "auth", "jobs", "observability"),
+    CASES,
+    ids=[
+        f"schema-{s}/migrations-{m}/auth-{a}/jobs-{j}/{'tracing' if o else 'plain'}"
+        for s, m, a, j, o in CASES
+    ],
+)
+def test_project(
+    schema: str,
+    migrations: str,
+    auth: str,
+    jobs: str,
+    observability: bool,
+    postgres: tuple[str, int],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    container, port = postgres
+    per_schema, per_module = schema == "per-module", migrations == "per-module"
+    project = tmp_path / "shop"
+    database = f"shop_{schema}_{migrations}_{auth}".replace("-", "_")
+
+    options = ["--schema", schema, "--migrations", migrations, "--auth", auth, "--jobs", jobs]
+    options.append("--observability" if observability else "--no-observability")
+    options += ["--ci", "github" if observability else "gitlab"]
+    result = runner.invoke(app, ["new", str(project), *options, "--yes"])
+    assert result.exit_code == 0, result.output
+    monkeypatch.chdir(project)
+    # `billing_plans` starts with another module's name: in a shared schema its tables must not
+    # be taken for billing's.
+    for arguments in (
+        ["module", "billing_plans", "--example"],
+        ["module", "billing"],
+        ["resource", "billing", "invoice", *FIELDS],
+        ["resource", "billing", "category"],
+        ["view", "billing", "invoice", "--columns", "id,number,paid"],
+        ["view", "billing", "invoice", "--columns", "id,amount,issued_at"],
+        ["service", "billing", "mark_invoice_paid", "--feature", "invoices"],
+        ["task", "billing", "send_reminders"],
+    ):
+        result = runner.invoke(app, ["add", *arguments])
+        assert result.exit_code == 0, result.output
+
+    ok(sh("uv", "sync", "--quiet", cwd=project))
+    # The project's own gate: lint, types, import boundaries, rule greps, and its tests on Postgres:
+    # the generated CRUD tests of each resource, the published views against their Tables, and the
+    # tests that ship with the chosen auth, jobs and observability options.
+    ok(sh("make", "check", cwd=project))
+    assert "No problems found." in runner.invoke(app, ["doctor"]).output
+    assert "Already up to date" in runner.invoke(app, ["update", "--allow-dirty"]).output
+
+    def psql(sql: str, db: str = database) -> str:
+        return ok(sh("docker", "exec", container, "psql", "-U", "postgres", "-d", db, "-Atc", sql))
+
+    psql(f"CREATE DATABASE {database}", db="postgres")
+    env = {
+        **os.environ,
+        "DATABASE_URL": f"postgresql+asyncpg://postgres:postgres@localhost:{port}/{database}",
+    }
+
+    def migrate(*arguments: str) -> subprocess.CompletedProcess:
+        return sh("uv", "run", "python", "-m", "migrations", *arguments, cwd=project, env=env)
+
+    ok(migrate("upgrade"))
+    # The generated models and the generated migrations agree, for every field type.
+    ok(migrate("check"))
+    notes = "billing_plans.notes" if per_schema else "billing_plans_notes"
+    view = "billing_api.invoices_v2" if per_schema else "billing_api_invoices_v2"
+    assert psql(f"SELECT count(*) FROM {notes}").strip() == "0"
+    assert psql(f"SELECT count(*) FROM {view}").strip() == "0"
+
+    # A new model without a migration fails the check; its autogenerated revision touches only
+    # its own table.
+    payments = "payments" if per_schema else "billing_payments"
+    models = project / "modules/billing/models"
+    (models / "payment.py").write_text(MODEL.format(cls="Payment", table=payments))
+    assert migrate("check").returncode != 0
+
+    history = "billing" if per_module else "project"
+    versions = project / (
+        "modules/billing/migrations/versions" if per_module else "migrations/project/versions"
+    )
+    before = set(versions.glob("*.py"))
+    ok(migrate("revision", history, "-m", "create payments"))
+    (revision,) = set(versions.glob("*.py")) - before
+    source = revision.read_text()
+    assert f'"{payments}"' in source
+    assert not any(other in source for other in ("notes", "invoices", "users")), source
+    assert "drop_" not in source.split("def downgrade")[0], source
+
+    ok(migrate("upgrade"))
+    ok(migrate("check"))
+    ok(sh("make", "lint", cwd=project))  # the generated revision is formatted
+
+    # A foreign key between two modules' tables is written by hand; autogenerate leaves it alone.
+    qualified = f"billing.{payments}" if per_schema else payments
+    psql(f"ALTER TABLE {qualified} ADD CONSTRAINT fk_across FOREIGN KEY (id) REFERENCES {notes} (id)")
+    ok(migrate("check"))
+    psql(f"ALTER TABLE {qualified} DROP CONSTRAINT fk_across")
+
+    # Down and up again: the views go before the table they read.
+    ok(migrate("downgrade", history, "base"))
+    assert psql(f"SELECT to_regclass('{qualified}') IS NULL").strip() == "t"
+    assert psql(f"SELECT to_regclass('{view}') IS NULL").strip() == "t"
+    ok(migrate("upgrade"))
+    ok(migrate("current"))
+
+    if not per_schema:
+        # In a shared schema the table name says who owns it, so a wrong name is refused.
+        (models / "ledger.py").write_text(MODEL.format(cls="Ledger", table="ledger"))
+        refused = migrate("check")
+        assert refused.returncode != 0
+        assert "must start with 'billing_'" in refused.stderr
