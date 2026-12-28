@@ -1,0 +1,16 @@
+{% for line in model_imports %}
+{{ line }}
+{% endfor %}
+from sqlalchemy.orm import Mapped, mapped_column
+
+{% for line in first_party_imports %}
+{{ line }}
+{% endfor %}
+
+
+class {{ R }}(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "{{ table }}"
+
+{% for field in fields %}
+    {{ field.model_line }}
+{% endfor %}

@@ -1,0 +1,19 @@
+from functools import lru_cache
+
+from core.config import get_settings
+from shared.clients.http import ServiceClient
+
+
+class {{ cls }}(ServiceClient):
+    """Calls to the {{ name }} service. Add one method per call, and return parsed data, not responses.
+
+    async def get_thing(self, thing_id: UUID) -> ThingData:
+        response = await self.request("GET", f"/api/v1/internal/things/{thing_id}")
+        return ThingData.model_validate(response.json()["data"])
+    """
+
+
+@lru_cache(maxsize=1)
+def get_{{ name }}_client() -> {{ cls }}:
+    """The one {{ cls }} of this process."""
+    return {{ cls }}(get_settings().{{ setting }})

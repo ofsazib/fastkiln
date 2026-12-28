@@ -1,0 +1,83 @@
+"""The gateway's identity headers are trusted only with a fresh, valid signature."""
+
+import time
+from collections.abc import AsyncGenerator
+
+import pytest
+import pytest_asyncio
+from fastapi import Depends, FastAPI
+from httpx import ASGITransport, AsyncClient
+
+from core.config import get_settings
+from shared.auth import CurrentUser, require_roles
+from shared.auth.gateway import sign_identity
+from shared.errors.handlers import register_error_handlers
+
+SECRET = "test-gateway-secret"
+
+
+@pytest_asyncio.fixture
+async def api(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[AsyncClient]:
+    monkeypatch.setenv("GATEWAY_SECRET", SECRET)
+    get_settings.cache_clear()
+    app = FastAPI()
+    register_error_handlers(app)
+
+    @app.get("/me")
+    async def me(user: CurrentUser) -> dict:
+        return {"id": user.id, "email": user.email, "roles": list(user.roles)}
+
+    @app.get("/admin", dependencies=[Depends(require_roles("admin"))])
+    async def admin() -> dict:
+        return {}
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        yield http
+    get_settings.cache_clear()
+
+
+def headers(*, roles: str = "user", secret: str = SECRET, age: int = 0) -> dict[str, str]:
+    timestamp = str(int(time.time()) - age)
+    signature = sign_identity(
+        secret=secret, user_id="u1", email="a@example.com", roles=roles, timestamp=timestamp
+    )
+    return {
+        "x-user-id": "u1",
+        "x-user-email": "a@example.com",
+        "x-user-roles": roles,
+        "x-auth-timestamp": timestamp,
+        "x-auth-signature": signature,
+    }
+
+
+async def test_signed_headers_identify_the_caller(api: AsyncClient) -> None:
+    response = await api.get("/me", headers=headers(roles="user,editor"))
+
+    assert response.status_code == 200
+    assert response.json() == {"id": "u1", "email": "a@example.com", "roles": ["user", "editor"]}
+
+
+async def test_no_headers_is_401(api: AsyncClient) -> None:
+    response = await api.get("/me")
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthorized"
+
+
+async def test_a_wrong_secret_is_401(api: AsyncClient) -> None:
+    assert (await api.get("/me", headers=headers(secret="other"))).status_code == 401
+
+
+async def test_changed_roles_break_the_signature(api: AsyncClient) -> None:
+    fastkilnd = headers(roles="user") | {"x-user-roles": "admin"}
+
+    assert (await api.get("/me", headers=fastkilnd)).status_code == 401
+
+
+async def test_an_old_request_is_401(api: AsyncClient) -> None:
+    assert (await api.get("/me", headers=headers(age=3600))).status_code == 401
+
+
+async def test_a_role_guard_is_403_without_the_role(api: AsyncClient) -> None:
+    assert (await api.get("/admin", headers=headers(roles="user"))).status_code == 403
+    assert (await api.get("/admin", headers=headers(roles="admin"))).status_code == 200

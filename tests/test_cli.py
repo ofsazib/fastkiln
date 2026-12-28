@@ -3,8 +3,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from forge_cli.cli import app
-from forge_cli.project import find_project
+from fastkiln.cli import app
+from fastkiln.project import find_project
 
 runner = CliRunner()
 
@@ -105,7 +105,7 @@ def test_add_module_outside_a_project_says_so(tmp_path: Path, monkeypatch: pytes
     result = runner.invoke(app, ["add", "module", "billing"])
 
     assert result.exit_code == 1
-    assert "Not inside a forge project" in result.output
+    assert "Not inside a fastkiln project" in result.output
 
 
 def test_shared_schema_prefixes_tables_and_project_history_chains_revisions(
@@ -226,7 +226,7 @@ def test_ci_adds_a_pipeline_that_parses(tmp_path: Path, ci: str, file: str) -> N
 
 
 def test_new_saves_what_it_generated_and_no_machine_paths(project: Path) -> None:
-    assert (project / ".forge/base/core/app.py.base").read_text() == (project / "core/app.py").read_text()
-    assert not list((project / ".forge").rglob("*.py"))
-    assert not (project / ".forge/base/modules").exists()
+    assert (project / ".fastkiln/base/core/app.py.base").read_text() == (project / "core/app.py").read_text()
+    assert not list((project / ".fastkiln").rglob("*.py"))
+    assert not (project / ".fastkiln/base/modules").exists()
     assert "_src_path" not in (project / ".copier-answers.yml").read_text()

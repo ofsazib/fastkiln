@@ -3,17 +3,17 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from forge_cli.cli import app
-from forge_cli.editing import add_import
-from forge_cli.fields import parse_fields
-from forge_cli.naming import plural, snake
-from forge_cli.pieces import model_columns
-from forge_cli.project import ProjectError
+from fastkiln.cli import app
+from fastkiln.editing import add_import
+from fastkiln.fields import parse_fields
+from fastkiln.naming import plural, snake
+from fastkiln.pieces import model_columns
+from fastkiln.project import ProjectError
 
 runner = CliRunner()
 
 
-def forge(*arguments: str) -> str:
+def fastkiln(*arguments: str) -> str:
     result = runner.invoke(app, list(arguments))
     assert result.exit_code == 0, result.output
     return result.output
@@ -22,9 +22,9 @@ def forge(*arguments: str) -> str:
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "shop"
-    forge("new", str(path), "--yes")
+    fastkiln("new", str(path), "--yes")
     monkeypatch.chdir(path)
-    forge("add", "module", "billing")
+    fastkiln("add", "module", "billing")
     return path
 
 
@@ -82,7 +82,7 @@ def test_add_import_after_a_docstring() -> None:
 
 
 def test_add_resource_writes_every_layer_and_registers_the_error(project: Path) -> None:
-    forge("add", "resource", "billing", "InvoiceLine", "sku:str", "qty:int", "note:text:optional")
+    fastkiln("add", "resource", "billing", "InvoiceLine", "sku:str", "qty:int", "note:text:optional")
 
     module = project / "modules/billing"
     for file in (
@@ -106,8 +106,8 @@ def test_add_resource_writes_every_layer_and_registers_the_error(project: Path) 
 
 
 def test_resources_in_one_module_chain_their_migrations(project: Path) -> None:
-    forge("add", "resource", "billing", "invoice")
-    forge("add", "resource", "billing", "payment")
+    fastkiln("add", "resource", "billing", "invoice")
+    fastkiln("add", "resource", "billing", "payment")
 
     versions = project / "modules/billing/migrations/versions"
     first = next(versions.glob("*_create_invoices.py")).read_text()
@@ -118,7 +118,7 @@ def test_resources_in_one_module_chain_their_migrations(project: Path) -> None:
 
 
 def test_add_resource_refuses_a_duplicate_and_an_unknown_module(project: Path) -> None:
-    forge("add", "resource", "billing", "invoice")
+    fastkiln("add", "resource", "billing", "invoice")
 
     again = runner.invoke(app, ["add", "resource", "billing", "invoice"])
     elsewhere = runner.invoke(app, ["add", "resource", "sales", "invoice"])
@@ -131,7 +131,7 @@ def test_add_resource_refuses_a_duplicate_and_an_unknown_module(project: Path) -
 
 
 def test_add_view_reads_the_model_and_versions_the_view(project: Path) -> None:
-    forge("add", "resource", "billing", "invoice", "number:str", "amount:decimal", "memo:text:optional")
+    fastkiln("add", "resource", "billing", "invoice", "number:str", "amount:decimal", "memo:text:optional")
     module = project / "modules/billing"
     assert model_columns(module / "models/invoice.py") == (
         "invoices",
@@ -145,8 +145,8 @@ def test_add_view_reads_the_model_and_versions_the_view(project: Path) -> None:
         },
     )
 
-    forge("add", "view", "billing", "invoice", "--columns", "id,number")
-    forge("add", "view", "billing", "invoice", "--columns", "id,amount,created_at")
+    fastkiln("add", "view", "billing", "invoice", "--columns", "id,number")
+    fastkiln("add", "view", "billing", "invoice", "--columns", "id,amount,created_at")
 
     views = (module / "views.py").read_text()
     assert 'api_metadata = MetaData(schema="billing_api")' in views
@@ -160,7 +160,7 @@ def test_add_view_reads_the_model_and_versions_the_view(project: Path) -> None:
 
 
 def test_add_view_refuses_unknown_columns(project: Path) -> None:
-    forge("add", "resource", "billing", "invoice")
+    fastkiln("add", "resource", "billing", "invoice")
 
     result = runner.invoke(app, ["add", "view", "billing", "invoice", "--columns", "id,total"])
 
@@ -170,8 +170,8 @@ def test_add_view_refuses_unknown_columns(project: Path) -> None:
 
 
 def test_add_service_and_task(project: Path) -> None:
-    forge("add", "service", "billing", "MarkInvoicePaid", "--feature", "invoices")
-    forge("add", "task", "billing", "send_reminders")
+    fastkiln("add", "service", "billing", "MarkInvoicePaid", "--feature", "invoices")
+    fastkiln("add", "task", "billing", "send_reminders")
 
     service = (project / "modules/billing/services/invoices/mark_invoice_paid.py").read_text()
     task = (project / "modules/billing/tasks/send_reminders.py").read_text()

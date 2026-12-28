@@ -1,0 +1,14 @@
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from {{ pkg }}.models.{{ r }} import {{ R }}
+from {{ pkg }}.repositories.{{ rs }} import {{ R }}Repository
+from {{ pkg }}.schemas.{{ rs }} import {{ R }}Create, {{ R }}Details
+
+
+class Create{{ R }}Service:
+    def __init__(self, {{ rs }}: {{ R }}Repository) -> None:
+        self.{{ rs }} = {{ rs }}
+
+    async def execute(self, db: AsyncSession, data: {{ R }}Create) -> {{ R }}Details:
+        {{ r }} = await self.{{ rs }}.add(db, {{ R }}(**data.model_dump()))
+        return {{ R }}Details.model_validate({{ r }})

@@ -1,0 +1,88 @@
+import httpx
+import pytest
+
+from core import context
+from core.config import get_settings
+from shared.clients import ServiceClient, UpstreamError, UpstreamTimeoutError
+
+
+class Upstream:
+    """A stand-in for another service: answers each call with the next queued response."""
+
+    def __init__(self, *answers: int | Exception) -> None:
+        self.answers = list(answers)
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer, json={"ok": answer < 400})
+
+
+def client(upstream: Upstream) -> ServiceClient:
+    return ServiceClient("http://billing.test", backoff=0, transport=httpx.MockTransport(upstream))
+
+
+async def test_a_call_carries_the_internal_key_and_the_request_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INTERNAL_API_KEY", "our-key")
+    get_settings.cache_clear()
+    upstream = Upstream(200)
+    token = context.request_id.set("req-1")
+    try:
+        response = await client(upstream).request("GET", "/api/v1/internal/things")
+    finally:
+        context.request_id.reset(token)
+        get_settings.cache_clear()
+
+    assert response.json() == {"ok": True}
+    assert upstream.requests[0].headers["x-internal-key"] == "our-key"
+    assert upstream.requests[0].headers["x-request-id"] == "req-1"
+
+
+async def test_a_read_is_retried_when_the_other_service_is_briefly_down() -> None:
+    upstream = Upstream(503, httpx.ConnectError("refused"), 200)
+
+    response = await client(upstream).request("GET", "/things")
+
+    assert response.status_code == 200
+    assert len(upstream.requests) == 3
+
+
+async def test_a_post_is_never_retried() -> None:
+    upstream = Upstream(503, 200)
+
+    with pytest.raises(UpstreamError) as raised:
+        await client(upstream).request("POST", "/payments", json={"amount": 1})
+
+    assert len(upstream.requests) == 1
+    assert raised.value.details == {"service": "ServiceClient", "status": 503}
+
+
+async def test_retries_run_out() -> None:
+    upstream = Upstream(503, 503, 503)
+
+    with pytest.raises(UpstreamError):
+        await client(upstream).request("GET", "/things")
+
+    assert len(upstream.requests) == 3
+
+
+async def test_a_timeout_is_its_own_error() -> None:
+    upstream = Upstream(*[httpx.ReadTimeout("slow")] * 3)
+
+    with pytest.raises(UpstreamTimeoutError) as raised:
+        await client(upstream).request("GET", "/things")
+
+    assert raised.value.status_code == 504
+
+
+async def test_a_refusal_is_not_retried() -> None:
+    upstream = Upstream(404)
+
+    with pytest.raises(UpstreamError) as raised:
+        await client(upstream).request("GET", "/things/1")
+
+    assert len(upstream.requests) == 1
+    assert raised.value.details == {"service": "ServiceClient", "status": 404}

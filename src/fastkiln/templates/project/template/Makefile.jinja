@@ -1,0 +1,61 @@
+.PHONY: install run up down{% if jobs == 'taskiq' %} worker scheduler{% endif %} migrate revision migrations-check lint format types boundaries rules test check
+
+install:
+	uv sync
+
+run:
+	uv run uvicorn main:app --reload
+
+up:
+	docker compose up -d --wait db{% if jobs == "taskiq" %} redis{% endif %}
+
+{% if jobs == "taskiq" %}
+
+worker:
+	uv run taskiq worker worker:broker --reload
+
+scheduler:
+	uv run taskiq scheduler worker:scheduler
+{% endif %}
+
+down:
+	docker compose down
+
+migrate:
+	uv run python -m migrations upgrade
+
+{% if layout_migrations == "per_module" %}
+# make revision module=billing m="add invoices"
+revision:
+	uv run python -m migrations revision $(module) -m "$(m)"
+{% else %}
+# make revision m="add invoices"
+revision:
+	uv run python -m migrations revision project -m "$(m)"
+{% endif %}
+
+migrations-check:
+	uv run python -m migrations check
+
+lint:
+	uv run ruff check .
+	uv run ruff format --check .
+
+format:
+	uv run ruff check --fix .
+	uv run ruff format .
+
+types:
+	uv run ty check
+
+boundaries:
+	uv run lint-imports
+
+rules:
+	uv run python scripts/check_rules.py
+
+test:
+	uv run pytest
+
+check: lint types boundaries rules test
+	@echo "check: all passed"

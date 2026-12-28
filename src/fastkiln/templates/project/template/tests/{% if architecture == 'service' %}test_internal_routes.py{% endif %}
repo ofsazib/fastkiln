@@ -1,0 +1,55 @@
+"""Routes under /api/v1/internal are for other services: each call must carry one of our keys."""
+
+from collections.abc import AsyncGenerator
+
+import pytest
+import pytest_asyncio
+from fastapi import Depends, FastAPI
+from httpx import ASGITransport, AsyncClient
+
+from core.config import get_settings
+from shared.auth.internal import require_internal_key
+from shared.errors.handlers import register_error_handlers
+
+
+@pytest_asyncio.fixture
+async def api() -> AsyncGenerator[AsyncClient]:
+    app = FastAPI()
+    register_error_handlers(app)
+
+    @app.get("/internal/ping", dependencies=[Depends(require_internal_key)])
+    async def ping() -> dict:
+        return {}
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        yield http
+    get_settings.cache_clear()
+
+
+def accept(monkeypatch: pytest.MonkeyPatch, keys: str) -> None:
+    monkeypatch.setenv("INTERNAL_API_KEYS", keys)
+    get_settings.cache_clear()
+
+
+async def test_a_known_key_passes_and_two_keys_allow_rotation(
+    api: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    accept(monkeypatch, '["old-key", "new-key"]')
+
+    assert (await api.get("/internal/ping", headers={"x-internal-key": "old-key"})).status_code == 200
+    assert (await api.get("/internal/ping", headers={"x-internal-key": "new-key"})).status_code == 200
+
+
+async def test_no_key_or_a_wrong_key_is_401(api: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    accept(monkeypatch, '["the-key"]')
+
+    assert (await api.get("/internal/ping")).status_code == 401
+    assert (await api.get("/internal/ping", headers={"x-internal-key": "guess"})).status_code == 401
+
+
+async def test_with_no_keys_configured_nothing_passes(
+    api: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    accept(monkeypatch, "[]")
+
+    assert (await api.get("/internal/ping", headers={"x-internal-key": ""})).status_code == 401

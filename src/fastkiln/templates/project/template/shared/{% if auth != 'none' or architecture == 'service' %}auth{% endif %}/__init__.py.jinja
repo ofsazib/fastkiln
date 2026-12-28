@@ -1,0 +1,10 @@
+{% if auth != "none" %}
+"""Who is calling. Routes ask for `CurrentUser`; a router guards itself with `Depends(get_current_user)`."""
+
+from shared.auth.context import UserContext
+from shared.auth.guards import CurrentUser, get_current_user, require_roles
+
+__all__ = ["CurrentUser", "UserContext", "get_current_user", "require_roles"]
+{% else %}
+"""Who is calling. This service has no end-user auth; `internal.py` guards its service-to-service routes."""
+{% endif %}

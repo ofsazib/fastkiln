@@ -1,0 +1,14 @@
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from {{ pkg }}.models.{{ r }} import {{ R }}
+from shared.pagination import Page, PageParams, fetch_page
+from shared.repository import BaseRepository
+
+
+class {{ R }}Repository(BaseRepository[{{ R }}]):
+    model = {{ R }}
+
+    async def page(self, session: AsyncSession, params: PageParams) -> Page[{{ R }}]:
+        statement = select({{ R }}).order_by({{ R }}.created_at.desc(), {{ R }}.id)
+        return await fetch_page(session, statement, params)

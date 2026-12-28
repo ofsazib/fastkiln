@@ -1,0 +1,72 @@
+from uuid import UUID
+
+from fastapi import APIRouter{% if auth %}, Depends{% endif %}, status
+
+from {{ pkg }}.api.deps.{{ rs }} import (
+    Create{{ R }}ServiceDep,
+    Delete{{ R }}ServiceDep,
+    Get{{ R }}ServiceDep,
+    List{{ Rs }}ServiceDep,
+    Update{{ R }}ServiceDep,
+)
+from {{ pkg }}.api.v1.schemas.{{ rs }} import {{ R }}ListItem, {{ R }}Read
+from {{ pkg }}.schemas.{{ rs }} import {{ R }}Create, {{ R }}Update
+{% if auth %}
+from shared.auth import get_current_user
+{% endif %}
+from shared.pagination import PageResult
+from shared.responses import ResponseModel
+from shared.types import PageParamsDep, SessionDep
+
+router = APIRouter(prefix="/{{ route }}"{% if auth %}, dependencies=[Depends(get_current_user)]{% endif %})
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_{{ r }}(
+    body: {{ R }}Create,
+    db: SessionDep,
+    service: Create{{ R }}ServiceDep,
+) -> ResponseModel[{{ R }}Read]:
+    {{ r }} = await service.execute(db, body)
+    return ResponseModel.ok({{ R }}Read.model_validate({{ r }}), message="{{ label }} created")
+
+
+@router.get("")
+async def list_{{ rs }}(
+    params: PageParamsDep,
+    db: SessionDep,
+    service: List{{ Rs }}ServiceDep,
+) -> ResponseModel[PageResult[{{ R }}ListItem]]:
+    page = await service.execute(db, params)
+    return ResponseModel.ok(PageResult[{{ R }}ListItem].model_validate(page))
+
+
+@router.get("/{{ '{' }}{{ r }}_id{{ '}' }}")
+async def get_{{ r }}(
+    {{ r }}_id: UUID,
+    db: SessionDep,
+    service: Get{{ R }}ServiceDep,
+) -> ResponseModel[{{ R }}Read]:
+    {{ r }} = await service.execute(db, {{ r }}_id)
+    return ResponseModel.ok({{ R }}Read.model_validate({{ r }}))
+
+
+@router.patch("/{{ '{' }}{{ r }}_id{{ '}' }}")
+async def update_{{ r }}(
+    {{ r }}_id: UUID,
+    body: {{ R }}Update,
+    db: SessionDep,
+    service: Update{{ R }}ServiceDep,
+) -> ResponseModel[{{ R }}Read]:
+    {{ r }} = await service.execute(db, {{ r }}_id, body)
+    return ResponseModel.ok({{ R }}Read.model_validate({{ r }}), message="{{ label }} updated")
+
+
+@router.delete("/{{ '{' }}{{ r }}_id{{ '}' }}")
+async def delete_{{ r }}(
+    {{ r }}_id: UUID,
+    db: SessionDep,
+    service: Delete{{ R }}ServiceDep,
+) -> ResponseModel[None]:
+    await service.execute(db, {{ r }}_id)
+    return ResponseModel.ok(None, message="{{ label }} deleted")

@@ -5,14 +5,14 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from forge_cli import update as update_module
-from forge_cli.cli import app
-from forge_cli.project import find_project
+from fastkiln import update as update_module
+from fastkiln.cli import app
+from fastkiln.project import find_project
 
 runner = CliRunner()
 
 
-def forge(*arguments: str, code: int = 0) -> str:
+def fastkiln(*arguments: str, code: int = 0) -> str:
     result = runner.invoke(app, list(arguments))
     assert result.exit_code == code, result.output
     return result.output
@@ -27,15 +27,15 @@ def edit(path: Path, old: str, new: str) -> None:
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "shop"
-    forge("new", str(path), "--yes")
+    fastkiln("new", str(path), "--yes")
     monkeypatch.chdir(path)
-    forge("add", "module", "billing")
+    fastkiln("add", "module", "billing")
     return path
 
 
 @pytest.fixture
-def newer_forge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Stands in for a later release of forge: a copy of the project template, changed in five ways."""
+def newer_fastkiln(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Stands in for a later release of fastkiln: a copy of the project template, changed in five ways."""
     template = tmp_path / "newer-template"
     shutil.copytree(update_module.PROJECT_TEMPLATE, template)
     files = template / "template"
@@ -53,10 +53,10 @@ def newer_forge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_a_new_project_is_up_to_date(project: Path) -> None:
-    assert "Already up to date" in forge("update")
+    assert "Already up to date" in fastkiln("update")
 
 
-def test_update_merges_the_new_release_with_local_changes(project: Path, newer_forge: Path) -> None:
+def test_update_merges_the_new_release_with_local_changes(project: Path, newer_fastkiln: Path) -> None:
     # What a developer does to generated files between releases.
     edit(
         project / "core/config.py",
@@ -69,7 +69,7 @@ def test_update_merges_the_new_release_with_local_changes(project: Path, newer_f
     edit(project / "main.py", "app = create_app()", "app = create_app()  # ours")
     modules_before = (project / "modules/__init__.py").read_text()
 
-    output = forge("update")
+    output = fastkiln("update")
 
     # Untouched here, changed in the release: replaced.
     assert "tenant_id" in (project / "core/context.py").read_text()
@@ -92,14 +92,14 @@ def test_update_merges_the_new_release_with_local_changes(project: Path, newer_f
     assert (project / "modules/billing/interface.py").is_file()
 
     # The next update starts from this release: nothing left to do, and the local changes stay.
-    assert "Already up to date" in forge("update")
+    assert "Already up to date" in fastkiln("update")
     assert 'STRIPE_KEY: str = ""' in (project / "core/config.py").read_text()
 
 
-def test_dry_run_reports_and_writes_nothing(project: Path, newer_forge: Path) -> None:
+def test_dry_run_reports_and_writes_nothing(project: Path, newer_fastkiln: Path) -> None:
     before = {path: path.read_bytes() for path in project.rglob("*") if path.is_file()}
 
-    output = forge("update", "--dry-run")
+    output = fastkiln("update", "--dry-run")
 
     assert "core/context.py" in output
     assert "core/feature_flags.py" in output
@@ -108,65 +108,65 @@ def test_dry_run_reports_and_writes_nothing(project: Path, newer_forge: Path) ->
 
 
 def test_a_file_deleted_locally_stays_deleted_unless_the_release_changes_it(
-    project: Path, newer_forge: Path
+    project: Path, newer_fastkiln: Path
 ) -> None:
     (project / "Dockerfile").unlink()  # unchanged in the release
     (project / "core/context.py").unlink()  # changed in the release
 
-    forge("update")
+    fastkiln("update")
 
     assert not (project / "Dockerfile").exists()
     assert (project / "core/context.py").is_file()
 
 
-def test_update_refuses_uncommitted_changes_in_a_git_repository(project: Path, newer_forge: Path) -> None:
+def test_update_refuses_uncommitted_changes_in_a_git_repository(project: Path, newer_fastkiln: Path) -> None:
     subprocess.run(["git", "init", "-q"], cwd=project, check=True)
 
-    refused = forge("update", code=1)
+    refused = fastkiln("update", code=1)
 
     assert "Commit or stash your changes first" in refused
     assert "tenant_id" not in (project / "core/context.py").read_text()
-    assert "Updated:" in forge("update", "--allow-dirty")
+    assert "Updated:" in fastkiln("update", "--allow-dirty")
 
 
 def test_without_a_saved_base_update_writes_the_new_file_beside_yours(
-    project: Path, newer_forge: Path
+    project: Path, newer_fastkiln: Path
 ) -> None:
-    shutil.rmtree(project / ".forge")  # a project made before forge kept a base
+    shutil.rmtree(project / ".fastkiln")  # a project made before fastkiln kept a base
 
-    output = forge("update")
+    output = fastkiln("update")
 
     assert "core/context.py" in output.split("Conflicts to resolve by hand")[1]
     assert "tenant_id" not in (project / "core/context.py").read_text()
-    assert "tenant_id" in (project / "core/context.py.forge-new").read_text()
+    assert "tenant_id" in (project / "core/context.py.fastkiln-new").read_text()
 
 
 def test_doctor_passes_a_new_project_and_names_what_is_wrong(project: Path) -> None:
-    assert "No problems found." in forge("doctor")
+    assert "No problems found." in fastkiln("doctor")
 
     (project / "modules/orphan").mkdir()
     (project / "modules/billing/interface.py").unlink()
     (project / ".importlinter").write_text("stale")
-    output = forge("doctor", code=1)
+    output = fastkiln("doctor", code=1)
 
     assert "modules/orphan/ exists but is not listed" in output
     assert "modules/billing/interface.py is missing." in output
-    assert "run `forge sync`" in output
+    assert "run `fastkiln sync`" in output
 
 
 def test_doctor_checks_table_names_in_a_shared_schema(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "shop"
-    forge("new", str(path), "--schema", "shared", "--yes")
+    fastkiln("new", str(path), "--schema", "shared", "--yes")
     monkeypatch.chdir(path)
-    forge("add", "module", "billing")
-    forge("add", "resource", "billing", "invoice")
-    assert "No problems found." in forge("doctor")
+    fastkiln("add", "module", "billing")
+    fastkiln("add", "resource", "billing", "invoice")
+    assert "No problems found." in fastkiln("doctor")
 
     edit(path / "modules/billing/models/invoice.py", '"billing_invoices"', '"invoices"')
 
-    assert "Table 'invoices' in modules/billing/models/invoice.py must be named 'billing_<noun>'" in forge(
+    assert "Table 'invoices' in modules/billing/models/invoice.py must be named 'billing_<noun>'" in fastkiln(
         "doctor", code=1
     )
 
@@ -177,7 +177,7 @@ def test_a_preset_answers_the_questions_and_a_flag_wins_over_it(tmp_path: Path) 
         "schema: shared\nmigrations: project\nauth: gateway\nobservability: true\nci: gitlab\npython: 3.12\n"
     )
 
-    forge("new", str(tmp_path / "shop"), "--preset", str(preset), "--auth", "oidc", "--yes")
+    fastkiln("new", str(tmp_path / "shop"), "--preset", str(preset), "--auth", "oidc", "--yes")
 
     config = find_project(tmp_path / "shop").config
     assert config["schema_strategy"] == "shared"
@@ -194,6 +194,6 @@ def test_a_bad_preset_is_refused_before_anything_is_written(tmp_path: Path, cont
     preset = tmp_path / "team.yml"
     preset.write_text(content)
 
-    forge("new", str(tmp_path / "shop"), "--preset", str(preset), "--yes", code=1)
+    fastkiln("new", str(tmp_path / "shop"), "--preset", str(preset), "--yes", code=1)
 
     assert not (tmp_path / "shop").exists()

@@ -1,0 +1,51 @@
+{% if architecture == "service" %}
+"""The app factory: middleware, error handlers and the service's routes."""
+
+from fastapi import FastAPI
+
+from app.api import router as api_router
+{% else %}
+"""The app factory: middleware, error handlers and every module's routes."""
+
+from importlib import import_module
+
+from fastapi import FastAPI
+
+{% endif %}
+from core.config import Settings, get_settings
+from core.health import router as health_router
+from core.lifespan import lifespan
+from core.logging import configure_logging
+{% if observability %}
+from core.observability import configure_tracing
+{% endif %}
+{% if architecture == "monolith" %}
+from modules import MODULES
+{% endif %}
+from shared.errors.handlers import register_error_handlers
+from shared.middleware.request_id import RequestIdMiddleware
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    configure_logging(settings)
+
+    app = FastAPI(title=settings.APP_NAME, debug=settings.DEBUG, lifespan=lifespan)
+    app.add_middleware(RequestIdMiddleware)
+    register_error_handlers(app)
+    app.include_router(health_router)
+
+{% if architecture == "service" %}
+    # The routes live under /api/v<n>/...
+    app.include_router(api_router, prefix=settings.API_PREFIX)
+{% else %}
+    # Each module's routes live under /api/<module>/v<n>/...
+    for name in MODULES:
+        api = import_module(f"modules.{name}.api")
+        app.include_router(api.router, prefix=f"{settings.API_PREFIX}/{name.replace('_', '-')}", tags=[name])
+{% endif %}
+{% if observability %}
+    if settings.OTEL_ENABLED:
+        configure_tracing(app, settings)
+{% endif %}
+    return app

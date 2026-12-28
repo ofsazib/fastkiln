@@ -1,0 +1,50 @@
+"""Worker and scheduler entry points.
+
+    taskiq worker worker:broker            runs the tasks
+    taskiq scheduler worker:scheduler      sends the tasks that have a `schedule=[{"cron": ...}]`
+
+Run exactly one scheduler; run as many workers as the load needs.
+"""
+
+{% if architecture == "monolith" %}
+from importlib import import_module
+{% endif %}
+from importlib.util import find_spec
+
+from taskiq import TaskiqEvents, TaskiqScheduler, TaskiqState
+from taskiq.schedule_sources import LabelScheduleSource
+
+from core.config import get_settings
+from core.discovery import import_submodules
+from core.logging import configure_logging
+from db.engine import dispose_engine
+{% if architecture == "monolith" %}
+from modules import MODULES
+{% endif %}
+from shared.queue import broker
+
+{% if architecture == "service" %}
+# Importing every file in app/tasks/ is what registers its tasks with the broker.
+if find_spec("app.tasks") is not None:
+    import app.tasks
+
+    import_submodules(app.tasks.__name__, app.tasks.__path__)
+{% else %}
+# Importing every module's tasks/ package is what registers its tasks with the broker.
+for _module in MODULES:
+    if find_spec(f"modules.{_module}.tasks") is not None:
+        _tasks = import_module(f"modules.{_module}.tasks")
+        import_submodules(_tasks.__name__, _tasks.__path__)
+{% endif %}
+
+scheduler = TaskiqScheduler(broker=broker, sources=[LabelScheduleSource(broker)])
+
+
+@broker.on_event(TaskiqEvents.WORKER_STARTUP)
+async def _startup(_state: TaskiqState) -> None:
+    configure_logging(get_settings())
+
+
+@broker.on_event(TaskiqEvents.WORKER_SHUTDOWN)
+async def _shutdown(_state: TaskiqState) -> None:
+    await dispose_engine()

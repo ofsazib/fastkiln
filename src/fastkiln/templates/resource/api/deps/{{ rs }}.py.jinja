@@ -1,0 +1,37 @@
+from typing import Annotated
+
+from fastapi import Depends
+
+from {{ pkg }}.repositories.{{ rs }} import {{ R }}Repository
+from {{ pkg }}.services.{{ rs }}.create import Create{{ R }}Service
+from {{ pkg }}.services.{{ rs }}.delete import Delete{{ R }}Service
+from {{ pkg }}.services.{{ rs }}.get import Get{{ R }}Service
+from {{ pkg }}.services.{{ rs }}.list import List{{ Rs }}Service
+from {{ pkg }}.services.{{ rs }}.update import Update{{ R }}Service
+
+
+def get_create_{{ r }}_service() -> Create{{ R }}Service:
+    return Create{{ R }}Service({{ rs }}={{ R }}Repository())
+
+
+def get_get_{{ r }}_service() -> Get{{ R }}Service:
+    return Get{{ R }}Service({{ rs }}={{ R }}Repository())
+
+
+def get_list_{{ rs }}_service() -> List{{ Rs }}Service:
+    return List{{ Rs }}Service({{ rs }}={{ R }}Repository())
+
+
+def get_update_{{ r }}_service() -> Update{{ R }}Service:
+    return Update{{ R }}Service({{ rs }}={{ R }}Repository())
+
+
+def get_delete_{{ r }}_service() -> Delete{{ R }}Service:
+    return Delete{{ R }}Service({{ rs }}={{ R }}Repository())
+
+
+Create{{ R }}ServiceDep = Annotated[Create{{ R }}Service, Depends(get_create_{{ r }}_service)]
+Get{{ R }}ServiceDep = Annotated[Get{{ R }}Service, Depends(get_get_{{ r }}_service)]
+List{{ Rs }}ServiceDep = Annotated[List{{ Rs }}Service, Depends(get_list_{{ rs }}_service)]
+Update{{ R }}ServiceDep = Annotated[Update{{ R }}Service, Depends(get_update_{{ r }}_service)]
+Delete{{ R }}ServiceDep = Annotated[Delete{{ R }}Service, Depends(get_delete_{{ r }}_service)]

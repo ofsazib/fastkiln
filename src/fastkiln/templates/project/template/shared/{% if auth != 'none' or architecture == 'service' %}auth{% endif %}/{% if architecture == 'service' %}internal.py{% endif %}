@@ -1,0 +1,22 @@
+"""Service-to-service auth: the caller proves it is one of ours with a shared key.
+
+A router for other services guards itself with `dependencies=[Depends(require_internal_key)]`;
+`app/api/v1/internal/` does it for every route under it.
+"""
+
+import hmac
+from typing import Annotated
+
+from fastapi import Header
+
+from core.config import get_settings
+from shared.errors import UnauthorizedError
+
+HEADER = "x-internal-key"
+
+
+async def require_internal_key(key: Annotated[str | None, Header(alias=HEADER)] = None) -> None:
+    """Let the request through only with one of INTERNAL_API_KEYS. With none configured, nothing passes."""
+    accepted = get_settings().INTERNAL_API_KEYS
+    if not key or not any(hmac.compare_digest(key, known) for known in accepted):
+        raise UnauthorizedError("Invalid internal key")

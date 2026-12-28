@@ -1,0 +1,111 @@
+"""One command for every migration history.
+
+{% if layout_migrations == "per_module" %}
+Each module keeps its own history in `modules/<name>/migrations/`. `cross_module` holds the
+foreign keys between modules' tables and runs last.
+
+    python -m migrations upgrade                          every history to head, in order
+    python -m migrations revision <module> -m "..."       autogenerate from the module's models
+    python -m migrations revision cross_module -m "..."   an empty revision, written by hand
+    python -m migrations downgrade <module> <revision>
+{% else %}
+The project keeps one history, `project`, in `migrations/project/`.
+
+    python -m migrations upgrade
+    python -m migrations revision project -m "..."        autogenerate from the models
+    python -m migrations revision project -m "..." --empty
+    python -m migrations downgrade project <revision>
+{% endif %}
+    python -m migrations check                            fail when models and migrations differ
+    python -m migrations current
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import Connection, text
+
+from db.engine import dispose_engine, get_engine
+{% if architecture == "monolith" %}
+from modules import MODULES
+{% endif %}
+
+ROOT = Path(__file__).resolve().parent.parent
+{% if architecture == "service" %}
+MODULES = ("app",)  # the service's own code is its one module
+{% endif %}
+# Two deploys starting at once must not migrate at the same time.
+_LOCK_KEY = 7_203_518_001
+
+
+@dataclass(frozen=True)
+class History:
+    name: str
+    path: Path
+    has_models: bool = True  # False: nothing to autogenerate from or to check against
+
+
+def histories() -> list[History]:
+    """Every history, in the order it runs."""
+{% if layout_migrations == "per_module" %}
+    return [
+        *(History(name, ROOT / "modules" / name / "migrations") for name in MODULES),
+        History("cross_module", ROOT / "migrations" / "cross_module", has_models=False),
+    ]
+{% else %}
+    return [History("project", ROOT / "migrations" / "project")]
+{% endif %}
+
+
+def history(name: str) -> History:
+    for item in histories():
+        if item.name == name:
+            return item
+    raise SystemExit(f"Unknown history '{name}'. Known: {', '.join(h.name for h in histories())}")
+
+
+def config_for(item: History, connection: Connection) -> Config:
+    config = Config()
+    config.set_main_option("script_location", str(item.path))
+    config.set_main_option(
+        "file_template", f"%%(year)d%%(month).2d%%(day).2d_%%(hour).2d%%(minute).2d_{item.name}_%%(slug)s"
+    )
+    # Format each new revision the way `make check` expects it.
+    hooks = {
+        "ruff_fix": "check --fix --quiet REVISION_SCRIPT_FILENAME",
+        "ruff_format": "format --quiet REVISION_SCRIPT_FILENAME",
+    }
+    config.set_section_option("post_write_hooks", "hooks", ", ".join(hooks))
+    for hook, options in hooks.items():
+        config.set_section_option("post_write_hooks", f"{hook}.type", "exec")
+        config.set_section_option("post_write_hooks", f"{hook}.executable", "ruff")
+        config.set_section_option("post_write_hooks", f"{hook}.options", options)
+    config.attributes["connection"] = connection
+    config.attributes["modules"] = MODULES
+    return config
+
+
+async def run(action: Callable[[Config], object], *names: str) -> None:
+    """Call `action(config)` for each named history (all of them when none is named), under a lock."""
+    targets = [history(name) for name in names] or histories()
+    async with get_engine().connect() as connection:
+        await connection.execute(text("SELECT pg_advisory_lock(:key)"), {"key": _LOCK_KEY})
+        try:
+            for item in targets:
+                await connection.run_sync(lambda sync, item=item: action(config_for(item, sync)))
+                await connection.commit()
+        finally:
+            await connection.rollback()
+            await connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": _LOCK_KEY})
+            await connection.commit()
+
+
+async def upgrade_all() -> None:
+    await run(lambda config: command.upgrade(config, "head"))
+
+
+async def close() -> None:
+    await dispose_engine()

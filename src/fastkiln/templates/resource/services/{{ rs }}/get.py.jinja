@@ -1,0 +1,18 @@
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from {{ pkg }}.errors import {{ R }}NotFoundError
+from {{ pkg }}.repositories.{{ rs }} import {{ R }}Repository
+from {{ pkg }}.schemas.{{ rs }} import {{ R }}Details
+
+
+class Get{{ R }}Service:
+    def __init__(self, {{ rs }}: {{ R }}Repository) -> None:
+        self.{{ rs }} = {{ rs }}
+
+    async def execute(self, db: AsyncSession, {{ r }}_id: UUID) -> {{ R }}Details:
+        {{ r }} = await self.{{ rs }}.get(db, {{ r }}_id)
+        if {{ r }} is None:
+            raise {{ R }}NotFoundError
+        return {{ R }}Details.model_validate({{ r }})

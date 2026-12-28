@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from forge_cli.cli import app
+from fastkiln.cli import app
 
 pytestmark = pytest.mark.e2e
 runner = CliRunner()
@@ -203,3 +203,121 @@ def test_project(
         refused = migrate("check")
         assert refused.returncode != 0
         assert "must start with 'billing_'" in refused.stderr
+
+
+# (auth, jobs, observability) for the service type.
+SERVICE_CASES = [("gateway", "taskiq", True), ("none", "none", False)]
+
+INTERNAL_ROUTE = """\
+from fastapi import APIRouter
+
+from shared.responses import ResponseModel
+
+router = APIRouter()
+
+
+@router.get("/ping")
+async def ping() -> ResponseModel[None]:
+    return ResponseModel.ok(None)
+"""
+
+INTERNAL_ROUTE_TEST = """\
+import pytest
+from httpx import AsyncClient
+
+from core.config import get_settings
+
+URL = "/api/v1/internal/ping"
+
+
+async def test_internal_routes_need_a_key(client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INTERNAL_API_KEYS", '["k1"]')
+    get_settings.cache_clear()
+    try:
+        assert (await client.get(URL)).status_code == 401
+        assert (await client.get(URL, headers={"x-internal-key": "k1"})).status_code == 200
+    finally:
+        get_settings.cache_clear()
+"""
+
+
+@pytest.mark.parametrize(
+    ("auth", "jobs", "observability"),
+    SERVICE_CASES,
+    ids=["/".join(f"{v}" for v in case) for case in SERVICE_CASES],
+)
+def test_service(
+    auth: str,
+    jobs: str,
+    observability: bool,
+    postgres: tuple[str, int],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    container, port = postgres
+    project = tmp_path / "orders"
+    database = f"orders_{auth}"
+
+    options = ["--type", "service", "--auth", auth, "--jobs", jobs, "--ci", "github"]
+    options.append("--observability" if observability else "--no-observability")
+    result = runner.invoke(app, ["new", str(project), *options, "--yes"])
+    assert result.exit_code == 0, result.output
+    monkeypatch.chdir(project)
+    for arguments in (
+        ["resource", "invoice", *FIELDS],
+        ["resource", "category"],
+        ["service", "mark_invoice_paid", "--feature", "invoices"],
+        ["task", "send_reminders"],
+        ["client", "billing"],
+    ):
+        result = runner.invoke(app, ["add", *arguments])
+        assert result.exit_code == 0, result.output
+    # A route for other services, and a test that it is mounted and guarded.
+    (project / "app/api/v1/internal/ping.py").write_text(INTERNAL_ROUTE)
+    (project / "tests/test_internal_mount.py").write_text(INTERNAL_ROUTE_TEST)
+
+    ok(sh("uv", "sync", "--quiet", cwd=project))
+    ok(sh("make", "check", cwd=project))
+    assert "No problems found." in runner.invoke(app, ["doctor"]).output
+    assert "Already up to date" in runner.invoke(app, ["update", "--allow-dirty"]).output
+
+    # Business code may not talk HTTP itself: only a client in shared/clients/ does.
+    (project / "app/services/direct_call.py").write_text('import httpx\n\n__all__ = ["httpx"]\n')
+    refused = sh("make", "boundaries", cwd=project)
+    assert refused.returncode != 0
+    assert "app.services.direct_call" in refused.stdout
+    (project / "app/services/direct_call.py").unlink()
+
+    def psql(sql: str, db: str = database) -> str:
+        return ok(sh("docker", "exec", container, "psql", "-U", "postgres", "-d", db, "-Atc", sql))
+
+    psql(f"CREATE DATABASE {database}", db="postgres")
+    env = {
+        **os.environ,
+        "DATABASE_URL": f"postgresql+asyncpg://postgres:postgres@localhost:{port}/{database}",
+    }
+
+    def migrate(*arguments: str) -> subprocess.CompletedProcess:
+        return sh("uv", "run", "python", "-m", "migrations", *arguments, cwd=project, env=env)
+
+    ok(migrate("upgrade"))
+    ok(migrate("check"))
+    assert psql("SELECT count(*) FROM invoices").strip() == "0"
+
+    (project / "app/models/payment.py").write_text(
+        MODEL.format(cls="Payment", table="payments").replace("modules.billing.models", "app.models")
+    )
+    assert migrate("check").returncode != 0
+    versions = project / "migrations/project/versions"
+    before = set(versions.glob("*.py"))
+    ok(migrate("revision", "project", "-m", "create payments"))
+    (revision,) = set(versions.glob("*.py")) - before
+    source = revision.read_text()
+    assert '"payments"' in source
+    assert "invoices" not in source and "drop_" not in source.split("def downgrade")[0], source
+    ok(migrate("upgrade"))
+    ok(migrate("check"))
+
+    ok(migrate("downgrade", "project", "base"))
+    assert psql("SELECT to_regclass('payments') IS NULL").strip() == "t"
+    ok(migrate("upgrade"))
