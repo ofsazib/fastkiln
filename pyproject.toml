@@ -34,7 +34,7 @@ Changelog = "https://github.com/ofsazib/fastkiln/blob/main/CHANGELOG.md"
 fastkiln = "fastkiln.cli:app"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pexpect>=4.9", "pytest>=8"]
 
 [build-system]
 requires = ["hatchling"]

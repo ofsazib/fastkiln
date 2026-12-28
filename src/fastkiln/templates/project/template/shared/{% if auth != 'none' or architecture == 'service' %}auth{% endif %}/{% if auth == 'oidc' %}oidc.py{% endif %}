@@ -17,12 +17,23 @@ ALGORITHMS = ["RS256", "ES256"]
 def _keys() -> jwt.PyJWKClient:
     settings = get_settings()
     url = settings.OIDC_JWKS_URL or f"{settings.OIDC_ISSUER.rstrip('/')}/.well-known/jwks.json"
-    return jwt.PyJWKClient(url, cache_keys=True, lifespan=3600, timeout=5)
+    # The provider's key set is cached for an hour. Single keys are not cached beyond that
+    # (cache_keys=False), so a key the provider withdraws stops being accepted within the hour.
+    return jwt.PyJWKClient(url, cache_keys=False, cache_jwk_set=True, lifespan=3600, timeout=5)
 
 
 async def signing_key(token: str) -> Any:
-    """The provider's public key for this token. The lookup is a blocking HTTP call, cached for an hour."""
+    """The provider's public key for this token. The lookup can be a blocking HTTP call."""
     return (await asyncio.to_thread(_keys().get_signing_key_from_jwt, token)).key
+
+
+def _roles(claim: object) -> tuple[str, ...]:
+    """Roles from a claim that is a list of names or one space-separated string; anything else is none."""
+    if isinstance(claim, str):
+        return tuple(claim.split())
+    if isinstance(claim, list) and all(isinstance(role, str) for role in claim):
+        return tuple(claim)
+    return ()
 
 
 async def verify_token(token: str) -> UserContext:
@@ -36,9 +47,9 @@ async def verify_token(token: str) -> UserContext:
             issuer=settings.OIDC_ISSUER,
             options={"require": ["sub", "exp", "iss", "aud"]},
         )
-    except jwt.PyJWTError as error:
+    # TypeError and ValueError: a token that names one kind of key and is checked with another.
+    except (jwt.PyJWTError, TypeError, ValueError) as error:
         raise UnauthorizedError("Invalid or expired token") from error
-    roles = claims.get(settings.OIDC_ROLES_CLAIM, ())
-    if isinstance(roles, str):
-        roles = roles.split()
-    return UserContext(id=claims["sub"], email=claims.get("email"), roles=tuple(roles))
+    return UserContext(
+        id=str(claims["sub"]), email=claims.get("email"), roles=_roles(claims.get(settings.OIDC_ROLES_CLAIM))
+    )

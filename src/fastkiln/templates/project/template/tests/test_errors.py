@@ -50,3 +50,12 @@ async def test_an_app_error_carries_its_status_code_and_details(api: AsyncClient
     assert response.status_code == 409
     assert response.json()["message"] == "That name is taken"
     assert response.json()["error"] == {"code": "conflict", "details": {"field": "name"}}
+
+
+async def test_a_request_id_is_kept_only_as_far_as_it_is_safe_to_log(api: AsyncClient) -> None:
+    sent = b"abc-123\xff injected\tfield=1"
+
+    response = await api.get("/health", headers={b"x-request-id": sent})
+
+    assert response.status_code == 200
+    assert response.headers["x-request-id"] == "abc-123injectedfield1"

@@ -4,6 +4,8 @@ A repository returns a `Page` of ORM objects, a service maps it to a `Page` of i
 and the route answers with `PageResult[<Noun>ListItem]`.
 """
 
+from __future__ import annotations
+
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -38,7 +40,7 @@ class Page[T]:
     page: int
     size: int
 
-    def map[U](self, convert: Callable[[T], U]) -> "Page[U]":
+    def map[U](self, convert: Callable[[T], U]) -> Page[U]:
         return Page([convert(item) for item in self.items], self.total, self.page, self.size)
 
 

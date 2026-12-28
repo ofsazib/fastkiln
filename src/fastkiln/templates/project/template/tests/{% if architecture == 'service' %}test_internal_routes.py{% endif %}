@@ -53,3 +53,11 @@ async def test_with_no_keys_configured_nothing_passes(
     accept(monkeypatch, "[]")
 
     assert (await api.get("/internal/ping", headers={"x-internal-key": ""})).status_code == 401
+
+
+async def test_a_key_of_arbitrary_bytes_is_401(api: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    accept(monkeypatch, '["the-key"]')
+
+    response = await api.get("/internal/ping", headers={b"x-internal-key": "é".encode("latin-1")})
+
+    assert response.status_code == 401

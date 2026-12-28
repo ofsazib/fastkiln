@@ -1,5 +1,6 @@
 """Give every request an ID: taken from X-Request-ID or generated, logged, and returned."""
 
+import re
 from uuid import uuid4
 
 from starlette.datastructures import MutableHeaders
@@ -8,6 +9,14 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from core import context
 
 HEADER = "x-request-id"
+# What a caller may send as an ID. Anything else is dropped, since the ID is written into log
+# lines and into headers of calls this service makes.
+_NOT_ALLOWED = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def _clean(incoming: bytes | None) -> str:
+    cleaned = _NOT_ALLOWED.sub("", incoming.decode("latin-1"))[:64] if incoming else ""
+    return cleaned or uuid4().hex
 
 
 class RequestIdMiddleware:
@@ -19,8 +28,7 @@ class RequestIdMiddleware:
             await self.app(scope, receive, send)
             return
 
-        incoming = dict(scope["headers"]).get(HEADER.encode())
-        request_id = incoming.decode()[:64] if incoming else uuid4().hex
+        request_id = _clean(dict(scope["headers"]).get(HEADER.encode()))
         token = context.request_id.set(request_id)
 
         async def send_with_id(message: Message) -> None:

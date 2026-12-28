@@ -10,5 +10,7 @@ COPY . .
 RUN useradd --system app && chown -R app /app
 USER app
 ENV PATH="/app/.venv/bin:$PATH"
+# An image is for deployment: settings that are only safe on a developer's machine are refused.
+ENV APP_ENV=production
 EXPOSE 8000
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

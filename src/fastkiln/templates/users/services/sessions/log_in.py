@@ -13,6 +13,8 @@ class LogInService:
 
     async def execute(self, db: AsyncSession, data: Credentials) -> TokenPair:
         user = await self.users.get_by_email(db, data.email)
-        if user is None or not user.is_active or not await verify_password(data.password, user.password_hash):
+        # The password is checked even when there is no account, so every refusal takes as long.
+        matches = await verify_password(data.password, user.password_hash if user else None)
+        if user is None or not matches or not user.is_active:
             raise InvalidCredentialsError
         return issue_token_pair(user)

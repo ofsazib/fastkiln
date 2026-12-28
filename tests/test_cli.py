@@ -233,6 +233,20 @@ def test_ci_adds_a_pipeline_that_parses(tmp_path: Path, ci: str, file: str) -> N
     assert len(list(path.glob(".git*"))) == 2  # .gitignore and the one pipeline asked for
 
 
+def test_the_generated_github_pipeline_matches_the_job_that_exercises_it(tmp_path: Path) -> None:
+    """This repository's `generated-ci` job runs the generated workflow's steps against its own
+    Postgres service. That only proves something while the two declare the same service."""
+    import yaml
+
+    path = new_project(tmp_path / "shop", "--ci", "github")
+    generated = yaml.safe_load((path / ".github/workflows/ci.yml").read_text())["jobs"]["check"]
+    ours = yaml.safe_load((Path(__file__).parent.parent / ".github/workflows/ci.yml").read_text())["jobs"]
+
+    assert generated["services"] == ours["generated-ci"]["services"]
+    assert "localhost:5432/test" in generated["env"]["TEST_DATABASE_URL"]
+    assert [step["run"] for step in generated["steps"] if "run" in step][:2] == ["uv sync", "make check"]
+
+
 def test_new_saves_what_it_generated_and_no_machine_paths(project: Path) -> None:
     assert (project / ".fastkiln/base/core/app.py.base").read_text() == (project / "core/app.py").read_text()
     assert not list((project / ".fastkiln").rglob("*.py"))

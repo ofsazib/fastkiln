@@ -45,7 +45,15 @@ Field types: `str`, `text`, `int`, `float`, `bool`, `decimal`, `datetime`, `date
 {% if auth == "jwt" %}
 The `users` module owns accounts: `POST /api/users/v1/register`, `/login` and `/refresh`, and `GET /api/users/v1/me`.
 Access tokens last 15 minutes and refresh tokens 14 days; set `JWT_SECRET` outside local development.
-Refresh tokens are not stored, so one can't be revoked before it expires: disable the account instead.
+Three limits to know before relying on it:
+
+- Refresh tokens are not stored, so one can't be revoked, and each refresh returns a new one. Disabling the
+  account stops them at the next refresh.
+- An access token is trusted until it expires: a removed role or a disabled account keeps working for up to
+  15 minutes.
+- Nothing limits how often someone may try to sign in or register. Put a rate limit in front of
+  `/api/users/v1/login` and `/register`. Password hashing is capped at four at a time, so a burst slows
+  down rather than exhausting memory.
 {% elif auth == "gateway" %}
 A gateway authenticates the caller and passes `x-user-id`, `x-user-email`, `x-user-roles`, `x-auth-timestamp`
 and `x-auth-signature`. The signature is checked with `GATEWAY_SECRET`; see `shared/auth/gateway.py` for what

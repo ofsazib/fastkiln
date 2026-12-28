@@ -266,7 +266,9 @@ def test_service(
     project = tmp_path / "orders"
     database = f"orders_{auth}"
 
-    options = ["--type", "service", "--auth", auth, "--jobs", jobs, "--ci", "github"]
+    # The oldest Python the templates claim to support.
+    monkeypatch.setenv("UV_PYTHON", "3.12")
+    options = ["--type", "service", "--python", "3.12", "--auth", auth, "--jobs", jobs, "--ci", "github"]
     options.append("--observability" if observability else "--no-observability")
     result = runner.invoke(app, ["new", str(project), *options, "--yes"])
     assert result.exit_code == 0, result.output
@@ -350,7 +352,9 @@ def test_agent(
     project = tmp_path / "helpdesk"
     database = f"helpdesk_{auth}"
 
-    options = ["--type", "agent", "--auth", auth, "--jobs", jobs, "--ci", "gitlab"]
+    # The newest Python the templates claim to support.
+    monkeypatch.setenv("UV_PYTHON", "3.14")
+    options = ["--type", "agent", "--python", "3.14", "--auth", auth, "--jobs", jobs, "--ci", "gitlab"]
     options.append("--observability" if observability else "--no-observability")
     result = runner.invoke(app, ["new", str(project), *options, "--yes"])
     assert result.exit_code == 0, result.output

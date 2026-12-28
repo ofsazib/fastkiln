@@ -18,5 +18,6 @@ HEADER = "x-internal-key"
 async def require_internal_key(key: Annotated[str | None, Header(alias=HEADER)] = None) -> None:
     """Let the request through only with one of INTERNAL_API_KEYS. With none configured, nothing passes."""
     accepted = get_settings().INTERNAL_API_KEYS
-    if not key or not any(hmac.compare_digest(key, known) for known in accepted):
+    # Compared as bytes: a header may hold any byte, and comparing text refuses non-ASCII.
+    if not key or not any(known and hmac.compare_digest(key.encode(), known.encode()) for known in accepted):
         raise UnauthorizedError("Invalid internal key")

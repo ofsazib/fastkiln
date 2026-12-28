@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 from enum import StrEnum
 from pathlib import Path
@@ -163,6 +164,11 @@ def new(
     data |= {"project_slug": slug, "fastkiln_version": __version__}
 
     render_project(data, path, ask=not yes)  # asks what the flags and the preset left open
+    recorded = find_project(path).config
+    if recorded.get("architecture") != "monolith" and recorded.get("auth") == "jwt":
+        # The prompts and the flags both refuse this; a project must never be left half-made by it.
+        shutil.rmtree(path)
+        raise _fail(ProjectError("--auth jwt needs the monolith type. Nothing was created."))
     save_base(path, path)  # before anything else is added: this is what `fastkiln update` merges against
     project = find_project(path)
     write_contracts(project)

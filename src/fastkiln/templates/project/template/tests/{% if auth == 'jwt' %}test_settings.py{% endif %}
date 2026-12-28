@@ -1,0 +1,24 @@
+"""The signing secret: long enough everywhere, and never the built-in one outside a developer's machine."""
+
+import pytest
+
+from core.config import Settings
+
+REAL = "f" * 64
+
+
+def test_the_built_in_secret_is_for_local_development_only() -> None:
+    assert Settings(APP_ENV="local").JWT_SECRET
+    assert Settings(APP_ENV="test").JWT_SECRET
+
+    for environment in ("staging", "production"):
+        with pytest.raises(ValueError, match="development secret is public"):
+            Settings(APP_ENV=environment)
+        assert Settings(APP_ENV=environment, JWT_SECRET=REAL).JWT_SECRET == REAL
+
+
+@pytest.mark.parametrize("secret", ["", "short", "x" * 31])
+def test_a_short_or_empty_secret_is_refused_everywhere(secret: str) -> None:
+    for environment in ("local", "production"):
+        with pytest.raises(ValueError, match="at least 32 bytes"):
+            Settings(APP_ENV=environment, JWT_SECRET=secret)

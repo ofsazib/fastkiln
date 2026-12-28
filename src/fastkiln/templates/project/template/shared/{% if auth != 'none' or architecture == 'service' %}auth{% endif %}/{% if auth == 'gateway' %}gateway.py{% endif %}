@@ -5,7 +5,14 @@ The gateway authenticates the caller, then sends:
     x-user-id, x-user-email (may be empty), x-user-roles (comma-separated, may be empty),
     x-auth-timestamp (Unix seconds), x-auth-signature (see `sign_identity`)
 
-Without the signature anyone who can reach this service could claim to be anyone.
+Without the signature anyone who can reach this service could claim to be anyone. Three things
+the gateway must do for this to hold:
+
+- remove any `x-user-*` and `x-auth-*` headers a client sent, before adding its own;
+- keep the header values ASCII (percent-encode anything else): HTTP headers have no agreed
+  encoding beyond that, so the two sides would sign different bytes;
+- be the only way to reach this service. The signature covers who is calling and when, not the
+  request itself, so within the time window it could be replayed on another request.
 """
 
 import hashlib
@@ -15,6 +22,9 @@ import time
 from core.config import get_settings
 from shared.auth.context import UserContext
 from shared.errors import UnauthorizedError
+
+# Unix seconds have 10 digits until the year 2286.
+_MAX_TIMESTAMP_DIGITS = 12
 
 
 def sign_identity(*, secret: str, user_id: str, email: str, roles: str, timestamp: str) -> str:
@@ -36,10 +46,13 @@ def verify_identity(
         roles=roles or "",
         timestamp=timestamp,
     )
-    if not hmac.compare_digest(expected, signature):
+    # Compared as bytes: a header may hold any byte, and comparing text refuses non-ASCII.
+    if not hmac.compare_digest(expected.encode(), signature.encode()):
         raise UnauthorizedError
     # A captured request can't be replayed later.
-    if not timestamp.isdecimal() or abs(time.time() - int(timestamp)) > settings.GATEWAY_MAX_SKEW_SECONDS:
+    if not (timestamp.isascii() and timestamp.isdecimal() and len(timestamp) <= _MAX_TIMESTAMP_DIGITS):
+        raise UnauthorizedError
+    if abs(time.time() - int(timestamp)) > settings.GATEWAY_MAX_SKEW_SECONDS:
         raise UnauthorizedError
     return UserContext(
         id=user_id,

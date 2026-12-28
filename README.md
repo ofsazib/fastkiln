@@ -51,6 +51,8 @@ fastkiln generates the structure **and the checks that keep it**:
 ## Quick start
 
 Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), and Docker for the database and the tests.
+Generated projects are tested on Python 3.12, 3.13 and 3.14, on macOS and Linux. They rely on `make`,
+so on Windows use WSL.
 
 Install the command from this repository:
 

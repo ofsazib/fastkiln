@@ -59,7 +59,10 @@ auth:
   help: How are requests authenticated?
   choices:
     "No auth code": none
-    "Built-in: a users module with passwords and JWT access and refresh tokens": jwt
+    "Built-in: a users module with passwords and JWT access and refresh tokens":
+      value: jwt
+      # Shown greyed out, with this reason, for a service or an agent.
+      validator: "{% if architecture != 'monolith' %}monolith only: it adds a users module{% endif %}"
     "Gateway: signed identity headers from a gateway or identity service": gateway
     "External OIDC provider: bearer tokens verified by its published keys (JWKS)": oidc
   default: none

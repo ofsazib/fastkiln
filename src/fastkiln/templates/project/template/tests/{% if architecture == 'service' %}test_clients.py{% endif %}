@@ -57,7 +57,7 @@ async def test_a_post_is_never_retried() -> None:
         await client(upstream).request("POST", "/payments", json={"amount": 1})
 
     assert len(upstream.requests) == 1
-    assert raised.value.details == {"service": "ServiceClient", "status": 503}
+    assert (raised.value.service, raised.value.upstream_status) == ("ServiceClient", 503)
 
 
 async def test_retries_run_out() -> None:
@@ -85,4 +85,16 @@ async def test_a_refusal_is_not_retried() -> None:
         await client(upstream).request("GET", "/things/1")
 
     assert len(upstream.requests) == 1
-    assert raised.value.details == {"service": "ServiceClient", "status": 404}
+    assert raised.value.upstream_status == 404
+    # Which service failed, and how, is for this service's code and log, not for its own caller.
+    assert raised.value.details is None
+
+
+@pytest.mark.parametrize("url", ["http://evil.test/steal", "//evil.test/x", "/users/../../admin", "users/1"])
+async def test_a_call_goes_only_to_a_path_on_the_clients_own_service(url: str) -> None:
+    upstream = Upstream(200)
+
+    with pytest.raises(ValueError, match="takes a path"):
+        await client(upstream).request("GET", url)
+
+    assert upstream.requests == []  # the internal key never left

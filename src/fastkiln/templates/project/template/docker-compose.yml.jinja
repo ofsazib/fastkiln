@@ -31,6 +31,7 @@ services:
     profiles: ["app"]
     command: ["taskiq", "worker", "worker:broker"]
     environment:
+      APP_ENV: local
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/{{ project_slug }}
       REDIS_URL: redis://redis:6379/0
     depends_on:
@@ -44,6 +45,7 @@ services:
     profiles: ["app"]
     command: ["taskiq", "scheduler", "worker:scheduler"]
     environment:
+      APP_ENV: local
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/{{ project_slug }}
       REDIS_URL: redis://redis:6379/0
     depends_on:
@@ -55,6 +57,7 @@ services:
     build: .
     profiles: ["app"]
     environment:
+      APP_ENV: local
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/{{ project_slug }}
 {% if jobs == "taskiq" %}
       REDIS_URL: redis://redis:6379/0

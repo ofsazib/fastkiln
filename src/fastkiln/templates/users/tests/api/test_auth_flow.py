@@ -1,4 +1,7 @@
+import pytest
 from httpx import AsyncClient
+
+from shared.auth import passwords
 
 URL = "/api/users/v1"
 ACCOUNT = {"email": "Ada@Example.com", "password": "correct horse battery"}
@@ -91,3 +94,22 @@ async def test_an_access_token_cannot_refresh(client: AsyncClient) -> None:
     response = await client.post(f"{URL}/refresh", json={"refresh_token": tokens["access_token"]})
 
     assert response.status_code == 401
+
+
+async def test_every_refused_sign_in_does_the_same_work(client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unknown email must cost a password check too, or timing tells which emails have accounts."""
+    await register(client)
+    checked: list[str] = []
+    verify = passwords._hasher.verify
+
+    def counting(password_hash: str, password: str) -> bool:
+        checked.append(password_hash)
+        return verify(password_hash, password)
+
+    monkeypatch.setattr(passwords, "_hasher", type("Hasher", (), {"verify": staticmethod(counting)})())
+
+    await client.post(f"{URL}/login", json=ACCOUNT | {"password": "not the password"})
+    await client.post(f"{URL}/login", json=ACCOUNT | {"email": "nobody@example.com"})
+
+    assert len(checked) == 2
+    assert checked[1] == passwords._DUMMY_HASH

@@ -81,3 +81,24 @@ async def test_an_old_request_is_401(api: AsyncClient) -> None:
 async def test_a_role_guard_is_403_without_the_role(api: AsyncClient) -> None:
     assert (await api.get("/admin", headers=headers(roles="user"))).status_code == 403
     assert (await api.get("/admin", headers=headers(roles="admin"))).status_code == 200
+
+
+@pytest.mark.parametrize("signature", ["é".encode("latin-1"), b"\xff\xfe", b"0" * 64])
+async def test_a_signature_that_is_not_ours_is_401_whatever_bytes_it_holds(
+    api: AsyncClient, signature: bytes
+) -> None:
+    forged = {key.encode(): value.encode() for key, value in headers().items()} | {
+        b"x-auth-signature": signature
+    }
+
+    assert (await api.get("/me", headers=forged)).status_code == 401
+
+
+async def test_a_timestamp_that_is_not_a_time_is_401(api: AsyncClient) -> None:
+    timestamp = "9" * 5000
+    signature = sign_identity(
+        secret=SECRET, user_id="u1", email="a@example.com", roles="user", timestamp=timestamp
+    )
+    absurd = headers() | {"x-auth-timestamp": timestamp, "x-auth-signature": signature}
+
+    assert (await api.get("/me", headers=absurd)).status_code == 401

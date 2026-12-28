@@ -5,6 +5,8 @@ repeat, this service's internal key, the request ID of the request being served,
 turned into this app's own.
 """
 
+from __future__ import annotations
+
 import asyncio
 import logging
 from typing import Any, ClassVar
@@ -25,8 +27,20 @@ IDEMPOTENT = frozenset({"GET", "HEAD", "PUT", "DELETE", "OPTIONS"})
 RETRY_STATUSES = frozenset({502, 503, 504})
 
 
+def _path(url: str) -> str:
+    """A URL without its query string, which may hold values that don't belong in a log."""
+    return url.split("?", 1)[0]
+
+
 class UpstreamError(AppError):
-    """Another service refused the call or failed."""
+    """Another service refused the call or failed.
+
+    `service` and `upstream_status` say which and how, for the code that catches this. They are
+    not part of the response: a caller of this service has no business knowing what is behind it.
+    """
+
+    service: str | None = None
+    upstream_status: int | None = None
 
     status_code = 502
     code = "upstream_error"
@@ -42,7 +56,7 @@ class UpstreamTimeoutError(UpstreamError):
 class ServiceClient:
     """An HTTP client for one other service. Subclass it and add one method per call you make."""
 
-    _open: ClassVar[list["ServiceClient"]] = []
+    _open: ClassVar[list[ServiceClient]] = []
 
     def __init__(
         self,
@@ -56,11 +70,17 @@ class ServiceClient:
         self.name = type(self).__name__
         self.retries = retries
         self.backoff = backoff
-        self._http = httpx.AsyncClient(base_url=base_url, timeout=timeout, transport=transport)
+        # Redirects are not followed: one could carry the internal key to another host.
+        self._http = httpx.AsyncClient(
+            base_url=base_url, timeout=timeout, transport=transport, follow_redirects=False
+        )
         ServiceClient._open.append(self)
 
     async def request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         """Send one call. Returns a 2xx or 3xx response; anything else is an `UpstreamError`."""
+        # Only a path on this client's own service: anything else could send the internal key elsewhere.
+        if not url.startswith("/") or url.startswith("//") or ".." in url or "://" in url:
+            raise ValueError(f"{self.name} takes a path such as '/api/v1/things', not {url!r}")
         headers = {INTERNAL_KEY_HEADER: get_settings().INTERNAL_API_KEY, **kwargs.pop("headers", {})}
         if request_id := context.request_id.get():
             headers[REQUEST_ID_HEADER] = request_id
@@ -72,21 +92,37 @@ class ServiceClient:
                 response = await self._http.request(method, url, headers=headers, **kwargs)
             except httpx.TimeoutException as error:
                 if last:
-                    raise UpstreamTimeoutError(details={"service": self.name}) from error
+                    raise self._failure(UpstreamTimeoutError, method, url, "timed out") from error
             except httpx.TransportError as error:
                 if last:
-                    raise UpstreamError(details={"service": self.name}) from error
+                    raise self._failure(UpstreamError, method, url, "could not be reached") from error
             else:
                 if response.status_code not in RETRY_STATUSES or last:
                     return self._checked(response)
-            logger.warning("%s %s %s failed, retrying (attempt %d)", self.name, method, url, attempt)
+            logger.warning("%s %s %s failed, retrying (attempt %d)", self.name, method, _path(url), attempt)
             await asyncio.sleep(self.backoff * 2 ** (attempt - 1))
         raise AssertionError("unreachable")  # pragma: no cover
 
     def _checked(self, response: httpx.Response) -> httpx.Response:
         if response.status_code >= 400:
-            raise UpstreamError(details={"service": self.name, "status": response.status_code})
+            request = response.request
+            raise self._failure(
+                UpstreamError,
+                request.method,
+                request.url.path,
+                f"answered {response.status_code}",
+                response.status_code,
+            )
         return response
+
+    def _failure(
+        self, kind: type[UpstreamError], method: str, url: str, what: str, status: int | None = None
+    ) -> UpstreamError:
+        """An error for the caller of this service: which service failed is logged, never sent to them."""
+        logger.error("%s %s %s %s", self.name, method, _path(url), what)
+        error = kind()
+        error.service, error.upstream_status = self.name, status
+        return error
 
     async def aclose(self) -> None:
         await self._http.aclose()

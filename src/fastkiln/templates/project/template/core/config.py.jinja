@@ -1,10 +1,10 @@
 """Settings, read once from the environment and `.env`."""
 
 from functools import lru_cache
-from typing import Literal{% if auth == "jwt" %}, Self{% endif %}
+from typing import Literal{% if auth in ["jwt", "oidc"] %}, Self{% endif %}
 
 
-{% if auth == "jwt" %}
+{% if auth in ["jwt", "oidc"] %}
 from pydantic import model_validator
 {% endif %}
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -73,9 +73,19 @@ class Settings(BaseSettings):
 {% if auth == "jwt" %}
 
     @model_validator(mode="after")
-    def _refuse_the_development_secret_outside_development(self) -> Self:
-        if self.APP_ENV in {"staging", "production"} and self.JWT_SECRET == _UNSAFE_JWT_SECRET:
+    def _require_a_real_jwt_secret(self) -> Self:
+        if len(self.JWT_SECRET.encode()) < 32:
+            raise ValueError("JWT_SECRET must be at least 32 bytes: `openssl rand -hex 32` makes one.")
+        if self.APP_ENV not in {"local", "test"} and self.JWT_SECRET == _UNSAFE_JWT_SECRET:
             raise ValueError("Set JWT_SECRET: the built-in development secret is public.")
+        return self
+{% elif auth == "oidc" %}
+
+    @model_validator(mode="after")
+    def _require_the_provider_outside_development(self) -> Self:
+        # With these empty every token is refused, which looks like a bug in the tokens.
+        if self.APP_ENV not in {"local", "test"} and not (self.OIDC_ISSUER and self.OIDC_AUDIENCE):
+            raise ValueError("Set OIDC_ISSUER and OIDC_AUDIENCE: without them no token can be verified.")
         return self
 {% endif %}
 
