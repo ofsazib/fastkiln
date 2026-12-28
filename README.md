@@ -15,6 +15,7 @@ and more commands add modules, resources, services and tasks that follow its rul
 
 [Quick start](#quick-start) ·
 [Project types](#project-types) ·
+[Architecture](#architecture) ·
 [Commands](#commands) ·
 [Options](#options) ·
 [Updating](#updating-a-project) ·
@@ -93,70 +94,314 @@ Leave out `--yes` and `fastkiln new` asks each question instead of taking the de
 | `service` | A microservice: one small service with its own database, internal-key routes for other services, and a client base for calling them | `app/` |
 | `agent` | An AI agent that answers from its own knowledge base (RAG): Pydantic AI, pgvector, document ingestion, and chat with streaming | `app/` |
 
-All three share the same platform, the same layers and the same `make check`.
+**Which one?** Pick `monolith` for a product with several business areas and one team or a few: you get
+clear ownership without running a distributed system. Pick `service` when the thing is small, owns its
+own data and sits beside other services. Pick `agent` when the job is answering questions from documents.
 
-<details>
-<summary><b>What a generated monolith looks like</b></summary>
+All three share the same platform, the same layers and the same `make check`. The next section shows
+what each one looks like before you create it.
+
+## Architecture
+
+### What every type shares
+
+Every project has the same **platform**: three folders with no business rules in them, plus the
+migration runner. Your own code sits on top and is the only thing that differs between types.
 
 ```text
-shop-api/
+<project>/
 ├── main.py                  # app = create_app()
-├── core/                    # settings, app factory, lifespan, logging
-├── db/                      # the one engine, sessions and transactions, model bases
-├── shared/                  # errors, response envelope, pagination, base repository
-├── migrations/              # python -m migrations: every history, in order, under a lock
-├── modules/
-│   └── billing/
-│       ├── interface.py     # the only file other modules may import (with dto.py)
-│       ├── dto.py
-│       ├── errors.py
-│       ├── api/
-│       │   ├── deps/        # where services are built, one file per resource
-│       │   └── v1/
-│       │       ├── external/    # routes, one file per resource, mounted automatically
-│       │       └── schemas/     # what version 1 answers
-│       ├── schemas/         # what services take and return
-│       ├── services/        # one class per use case, one execute() each
-│       ├── repositories/    # queries; flush, never commit
-│       ├── models/          # ORM models, imported automatically
-│       ├── migrations/      # this module's own history
-│       └── tests/
-├── tests/
-├── scripts/check_rules.py
+├── core/                    # framework wiring only
+│   ├── config.py            #   settings, read once from the environment and .env
+│   ├── app.py               #   the app factory: middleware, error handlers, routes
+│   ├── lifespan.py          #   startup and shutdown of shared resources
+│   ├── logging.py           #   one line per record, with the request ID
+│   ├── health.py            #   /health and /health/ready
+│   └── discovery.py         #   drop a file in a folder and it is registered
+├── db/                      # the one database layer
+│   ├── engine.py            #   the single async engine
+│   ├── session.py           #   who commits: the request, or unit_of_work()
+│   ├── base.py              #   model base, constraint naming, id and timestamp mixins
+│   └── alembic_env.py       #   what each migration history may see
+├── shared/                  # building blocks with no business meaning
+│   ├── errors/              #   AppError, one subclass per HTTP meaning, the handlers
+│   ├── responses.py         #   the response envelope
+│   ├── pagination.py        #   bounded pages
+│   ├── repository.py        #   BaseRepository[Model]
+│   ├── types.py             #   SessionDep and friends
+│   └── middleware/          #   request ID
+├── migrations/              # python -m migrations: upgrade, revision, check, downgrade
+├── tests/                   # platform tests: health, error handling
+├── conftest.py              # a real Postgres, one rolled-back transaction per test
+├── scripts/check_rules.py   # the rules a linter can't express
+├── .importlinter            # the import boundaries, as contracts
 ├── Makefile                 # run, check, test, migrate, revision
 ├── Dockerfile
 └── docker-compose.yml
 ```
 
-</details>
+**Dependencies point one way.** Your code may use the platform; the platform never imports your code.
 
-### The service type
-
-```bash
-fastkiln new orders --type service --yes
+```mermaid
+flowchart TB
+    CODE["Your code<br/>modules/ or app/"]
+    SHARED["shared/<br/>errors, responses, pagination, repository"]
+    DB["db/<br/>engine, session, model base"]
+    CORE["core/<br/>settings, app factory, lifespan"]
+    CODE --> SHARED
+    CODE --> DB
+    CODE --> CORE
+    SHARED --> DB
+    SHARED --> CORE
+    DB --> CORE
 ```
 
-- Routes are under `/api/v1/`. Those in `app/api/v1/internal/` answer only a call carrying one of
-  `INTERNAL_API_KEYS`; listing two keys allows rotation.
-- `fastkiln add client billing` writes a client for another service. Every call gets a timeout, the
-  internal key and the request ID. Reads are retried; `POST` and `PATCH` never are.
-- `make check` refuses `httpx` anywhere in `app/`: other systems are reached only through a client.
+**Inside your code, layers go one way too:** `api` → `services` → `repositories` → `models`. A request
+takes the same path in every type:
 
-### The agent type
-
-```bash
-fastkiln new helpdesk --type agent --yes
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant R as Route (api/)
+    participant S as Service (services/)
+    participant P as Repository (repositories/)
+    participant D as Postgres
+    C->>R: HTTP request
+    R->>S: execute(db, input)
+    S->>P: query or add, then flush
+    P->>D: SQL
+    D-->>P: rows
+    P-->>S: models
+    alt success
+        S-->>R: result schema
+        Note over R,D: the request commits once, before the response is sent
+        R-->>C: 200 with the envelope
+    else the service raises an AppError
+        Note over R,D: everything is rolled back
+        R-->>C: 4xx with a stable error code
+    end
 ```
 
-- **Knowledge base:** `POST /api/v1/documents` splits a text into overlapping chunks, embeds each
-  one and stores them in Postgres with pgvector (an HNSW index on cosine distance).
-- **Assistant:** `app/agents/assistant.py` is a [Pydantic AI](https://ai.pydantic.dev) agent with one
-  tool, `search_knowledge`. `POST /api/v1/chat` returns the answer with its sources, and
-  `POST /api/v1/chat/stream` streams it as server-sent events.
+| You are writing | It goes in | Rule |
+|---|---|---|
+| A route | `api/v1/external/<resource>.py` | Thin: parse the input, call one service, return the envelope. No `try`, no `HTTPException`, no queries |
+| What a route answers | `api/v1/schemas/<resource>.py` | Versioned with the API: `<Noun>Read`, `<Noun>ListItem` |
+| How a service is built | `api/deps/<resource>.py` | A provider function and its `Annotated` alias |
+| A business action | `services/<feature>/<action>.py` | One class per use case, one `execute()`. Never commits |
+| What a service takes and returns | `schemas/<resource>.py` | `<Noun>Create`, `<Noun>Update`, `<Noun>Details`, `<Noun>Summary` |
+| A query or a write | `repositories/<aggregate>.py` | Flushes, never commits; returns models, never schemas |
+| A table | `models/<aggregate>.py` | Every file in the folder is imported, so migrations see it |
+| An error | `errors.py` | A subclass of a `shared.errors` class with a unique code |
+| Background work | `tasks/<name>.py` | Takes IDs, opens `unit_of_work()`, calls a service |
+
+Every response has the same shape, success or failure:
+
+```json
+{"success": false, "message": "Invoice not found", "data": null,
+ "error": {"code": "billing_invoice_not_found", "details": null}}
+```
+
+### Monolith
+
+Several modules in one app and one database. Each module is a small copy of the layers above, owns
+its tables, and shows other modules one file.
+
+```text
+shop-api/
+├── core/  db/  shared/              # the platform, as above
+├── migrations/
+│   └── cross_module/                # foreign keys between modules' tables, run last
+└── modules/
+    ├── __init__.py                  # MODULES: the one list of modules, in migration order
+    └── billing/
+        ├── interface.py             # PUBLIC: the only file other modules may import
+        ├── dto.py                   # PUBLIC: what interface.py returns, plain data
+        ├── views.py                 # read-only views this module publishes for others to join
+        ├── errors.py
+        ├── api/
+        │   ├── deps/invoices.py
+        │   └── v1/                  # a breaking change is a new v2/ folder; v1 stays
+        │       ├── external/invoices.py
+        │       └── schemas/invoices.py
+        ├── schemas/invoices.py
+        ├── services/invoices/       # create.py  get.py  list.py  update.py  delete.py
+        ├── repositories/invoices.py
+        ├── models/                  # base.py  invoice.py
+        ├── tasks/send_reminders.py
+        ├── migrations/              # this module's own history
+        │   └── versions/
+        └── tests/api/test_invoices.py
+```
+
+Routes are mounted at `/api/<module>/v1/...`, so `billing` serves `/api/billing/v1/invoices`.
+
+**How modules talk to each other.** There are two ways in, and both belong to the owning module:
+
+```mermaid
+flowchart LR
+    subgraph ORDERS["orders module"]
+        OS["a service"]
+        OR["a repository"]
+    end
+    subgraph BILLING["billing module"]
+        I["interface.py<br/>returns DTOs"]
+        BS["services, repositories"]
+        T[("billing.invoices")]
+        V[("billing_api.invoices_v1<br/>published view")]
+    end
+    OS -- "call: a few records, or a change" --> I
+    I --> BS --> T
+    OR -- "SQL join on the view" --> V
+    V -. "defined over" .-> T
+    OS -- "never: import models or services" --x BS
+    OR -- "never: query the table" --x T
+```
+
+- **Ask for records, or ask for a change:** call a function in the other module's `interface.py`. It
+  takes your session, so the call is part of your transaction, and it returns DTOs, never ORM objects.
+- **Join, sort or page on another module's data:** join a read-only view that module publishes
+  (`fastkiln add view`). A breaking change to a view is a new `_v2` beside the old one.
+- **Never** import another module's models, services or repositories, and never query its tables.
+  `make check` fails if you do, and also fails on an import cycle between modules.
+- **Foreign keys between modules** are never declared on a model. They are written by hand in
+  `migrations/cross_module/`, and autogenerate leaves them alone.
+
+Where a module's tables live, and how its migrations are kept, are two choices made at creation:
+see [Database layouts](#options). With `--auth jwt` the project also gets a ready `users` module.
+
+### Service
+
+One small service with its own database. Its code is one module's layers in `app/`, with no
+`interface.py`: other services reach it over HTTP, not by import.
+
+```text
+orders/
+├── core/  db/                       # the platform, as above
+├── shared/
+│   ├── ...                          # errors, responses, pagination, repository
+│   ├── auth/internal.py             # require_internal_key, for routes other services call
+│   └── clients/
+│       ├── http.py                  # ServiceClient: the base every client builds on
+│       └── billing.py               # from: fastkiln add client billing
+├── migrations/project/              # the service's one migration history
+└── app/
+    ├── errors.py
+    ├── api/
+    │   ├── deps/orders.py
+    │   └── v1/
+    │       ├── external/orders.py   # for this service's own callers
+    │       ├── internal/            # for other services: every route needs an internal key
+    │       └── schemas/orders.py
+    ├── schemas/orders.py
+    ├── services/orders/             # create.py  get.py  list.py  update.py  delete.py
+    ├── repositories/orders.py
+    ├── models/                      # base.py  order.py
+    └── tests/api/test_orders.py
+```
+
+Routes are mounted at `/api/v1/...`, and the ones for other services at `/api/v1/internal/...`.
+
+```mermaid
+flowchart LR
+    U["Users, through a gateway"] -- "/api/v1/..." --> EXT["external routes"]
+    OTHER["Another service"] -- "/api/v1/internal/...<br/>x-internal-key" --> INT["internal routes"]
+    subgraph SVC["this service"]
+        EXT --> S["services"]
+        INT --> S
+        S --> R["repositories"] --> D[("its own database")]
+        S --> CL["shared/clients"]
+    end
+    CL -- "timeout, key, request ID<br/>retries for reads only" --> BILLING["billing service"]
+```
+
+- **Being called:** a route under `app/api/v1/internal/` answers only a call carrying one of
+  `INTERNAL_API_KEYS`. Listing two keys lets you rotate one without downtime.
+- **Calling out:** `fastkiln add client billing` writes a client and its URL setting. Every call gets
+  a timeout, this service's key and the current request ID. Reads are retried when the other service
+  is briefly down; `POST` and `PATCH` never are, since a retry could charge or create twice.
+- **Enforced:** `make check` refuses `httpx` anywhere in `app/`. Business code takes a client.
+- **One schema, one migration history,** so `--schema` and `--migrations` don't apply. `--auth` may be
+  `none`, `gateway` or `oidc`.
+- There is no shared database and no shared transaction: a change that spans two services is a call
+  that can fail, and the caller decides what to do then.
+
+### Agent
+
+A service-shaped project whose job is answering questions from its own documents. It adds one layer,
+`agents`, between `services` and `repositories`.
+
+```text
+helpdesk/
+├── core/  db/                       # the platform, as above
+├── shared/
+│   ├── ...                          # errors, responses, pagination, repository
+│   └── llm/
+│       ├── embeddings.py            # the one place the embedding model is called
+│       ├── errors.py                # ModelNotConfiguredError (503)
+│       └── startup.py               # warns at startup about a model that can't be used
+├── migrations/project/              # one history; the first revision enables pgvector
+└── app/
+    ├── agents/
+    │   └── assistant.py             # the Pydantic AI agent, its instructions and its one tool
+    ├── api/
+    │   ├── deps/                    # chat.py  documents.py
+    │   └── v1/
+    │       ├── external/            # chat.py  documents.py
+    │       └── schemas/
+    ├── schemas/                     # chat.py  documents.py
+    ├── services/
+    │   ├── documents/               # ingest.py  list.py  delete.py  _chunking.py
+    │   └── chat/                    # answer.py  stream.py
+    ├── repositories/                # documents.py  chunks.py (nearest passages)
+    ├── models/                      # document.py  chunk.py (the vector column and its index)
+    └── tests/
+        ├── conftest.py              # a scripted model and local embeddings: no API key needed
+        ├── api/                     # documents, chat, and what happens without a key
+        ├── services/                # search order
+        └── unit/                    # chunking
+```
+
+| Route | Does |
+|---|---|
+| `POST /api/v1/documents` | Adds a text to the knowledge base |
+| `GET /api/v1/documents` | Lists the documents |
+| `DELETE /api/v1/documents/{id}` | Removes a document and its chunks |
+| `POST /api/v1/chat` | Answers a question, with the passages it searched |
+| `POST /api/v1/chat/stream` | The same answer as server-sent events |
+
+```mermaid
+flowchart TB
+    subgraph INGEST["Adding a document"]
+        direction LR
+        A1["POST /documents"] --> A2["split into overlapping chunks<br/>about 1,000 characters"]
+        A2 --> A3["embed each chunk"] --> A4[("chunks<br/>pgvector, HNSW index")]
+    end
+    subgraph ASK["Asking a question"]
+        direction LR
+        B1["POST /chat"] --> B2["assistant<br/>Pydantic AI agent"]
+        B2 -- "decides to call" --> B3["search_knowledge tool"]
+        B3 --> B4["embed the query"] --> B5["nearest chunks<br/>by cosine distance"]
+        B5 -- "passages" --> B2
+        B2 --> B6["answer + sources"]
+    end
+    A4 -. "searched by" .-> B5
+```
+
+- **The model decides when to search,** and may search more than once. Every passage a search
+  returned comes back in `sources`, with its document and distance.
 - **Models are settings.** `LLM_MODEL` defaults to `anthropic:claude-opus-5-6` and `EMBEDDING_MODEL`
-  to `openai:text-embedding-3-small`; another provider is a change of setting.
+  to `openai:text-embedding-3-small`. Both are [Pydantic AI](https://ai.pydantic.dev)
+  `<provider>:<model>` names, so another provider is a change of setting and its API key.
+- **Without a key the app still starts.** It logs which setting is unusable, and a request that needs
+  that model answers 503 with the code `model_not_configured`.
 - **Tests need no API key.** They run the assistant on Pydantic AI's `TestModel` and compute
   embeddings locally. That tests the wiring, not the quality of the answers.
+- **A tool gets what it needs from the agent's `deps`** (the session, repositories), never from globals.
+  A new tool is a function decorated with `@assistant.tool`; a second agent is a new file beside it.
+- **Limits to know:** there is no conversation memory, so each request is answered on its own. The
+  vector size is fixed by `EMBEDDING_DIMENSIONS` in `app/models/chunk.py`; a model with another size
+  needs a migration and every document added again.
 
 ## Commands
 
