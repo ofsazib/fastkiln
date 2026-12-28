@@ -30,7 +30,7 @@ async def stream_chat(
     db: StreamingSessionDep,
     service: StreamAnswerServiceDep,
 ) -> StreamingResponse:
-    """The same answer as server-sent events: `text` deltas, then `sources`, then `done`."""
+    """The same answer as server-sent events: `text` deltas, then `sources` (or `error`), then `done`."""
     events = service.execute(db, body.message)
     lines = (f"data: {event.model_dump_json(exclude_none=True)}\n\n" async for event in events)
     return StreamingResponse(lines, media_type="text/event-stream")

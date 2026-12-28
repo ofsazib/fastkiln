@@ -11,6 +11,10 @@ from app.agents.assistant import assistant
 from app.models.chunk import EMBEDDING_DIMENSIONS
 from shared.llm import embeddings
 
+# The real functions, for the tests of what happens when a model is not configured.
+real_embed_documents = embeddings.embed_documents
+real_embed_query = embeddings.embed_query
+
 
 def fake_embedding(text: str) -> list[float]:
     """A bag-of-words vector: texts that share words point the same way, which is enough to test search."""

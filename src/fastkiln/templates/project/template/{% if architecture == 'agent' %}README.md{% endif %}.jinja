@@ -33,6 +33,9 @@ then `sources`, then `done`.
 | `LLM_MODEL` | `anthropic:claude-opus-5-6` | `ANTHROPIC_API_KEY` |
 | `EMBEDDING_MODEL` | `openai:text-embedding-3-small` | `OPENAI_API_KEY` |
 
+Without a key the app still starts: it logs a warning that names the unusable setting, and a request
+that needs that model answers 503 with the code `model_not_configured`.
+
 Both are `<provider>:<model>` names that Pydantic AI resolves, so another provider is a change of setting, its key
 and, for a provider not installed yet, its extra of `pydantic-ai-slim` in `pyproject.toml`. Two things to know:
 

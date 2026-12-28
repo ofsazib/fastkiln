@@ -37,6 +37,14 @@ def test_new_creates_the_platform_and_records_the_choices(project: Path) -> None
     assert "[importlinter:contract:platform]" in (project / ".importlinter").read_text()
 
 
+def test_an_unexpected_error_can_never_be_answered_with_a_traceback(project: Path) -> None:
+    # FastAPI's debug mode answers an unhandled error with its traceback, so it is never switched on.
+    assert "debug=settings" not in (project / "core/app.py").read_text()
+    assert "DEBUG" not in (project / "core/config.py").read_text()
+    assert "DEBUG" not in (project / ".env.example").read_text()
+    assert (project / "tests/test_errors.py").is_file()
+
+
 def test_new_refuses_a_folder_that_is_not_empty(project: Path) -> None:
     result = runner.invoke(app, ["new", str(project), "--yes"])
 

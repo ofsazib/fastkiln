@@ -26,8 +26,13 @@ class ChatAnswer(BaseModel):
 
 
 class ChatEvent(BaseModel):
-    """One event of a streamed answer: text as it is written, then the sources, then `done`."""
+    """One event of a streamed answer: text as it is written, then the sources, then `done`.
 
-    type: Literal["text", "sources", "done"]
+    When the answer can't be finished, an `error` event takes the place of `sources`.
+    """
+
+    type: Literal["text", "sources", "error", "done"]
     delta: str | None = None
     sources: list[Source] | None = None
+    code: str | None = None
+    message: str | None = None

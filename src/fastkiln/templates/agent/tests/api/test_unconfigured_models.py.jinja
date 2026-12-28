@@ -1,0 +1,82 @@
+"""Without a provider's API key, a request that needs the model says so instead of failing blindly."""
+
+import json
+from collections.abc import AsyncGenerator
+
+import pytest
+from httpx import AsyncClient
+from pydantic_ai.exceptions import UserError
+from pydantic_ai.messages import ModelMessage, ModelResponse
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+from app.agents.assistant import assistant
+from app.tests.conftest import real_embed_documents, real_embed_query
+from core.config import get_settings
+from shared.llm import embeddings
+from shared.llm.startup import warn_about_unusable_models
+
+
+MISSING_KEY = "Set the `ANTHROPIC_API_KEY` environment variable to use the Anthropic provider."
+
+
+def refuse(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+    raise UserError(MISSING_KEY)
+
+
+async def refuse_stream(_messages: list[ModelMessage], _info: AgentInfo) -> AsyncGenerator[str]:
+    raise UserError(MISSING_KEY)
+    yield ""
+
+
+# Fails the way a provider does when its API key is missing: before anything is sent.
+UNCONFIGURED = FunctionModel(refuse, stream_function=refuse_stream)
+
+
+@pytest.fixture
+def no_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+
+
+async def test_ingest_without_the_embedding_key_is_503({{ client }}: AsyncClient, monkeypatch: pytest.MonkeyPatch, no_keys: None) -> None:
+    monkeypatch.setattr(embeddings, "embed_documents", real_embed_documents)
+    embeddings._embedder.cache_clear()
+
+    response = await {{ client }}.post("/api/v1/documents", json={"title": "Cats", "content": "Cats purr."})
+
+    assert response.status_code == 503
+    assert response.json()["error"] == {"code": "model_not_configured", "details": {"setting": "EMBEDDING_MODEL"}}
+    assert "OPENAI_API_KEY" not in response.text
+
+
+async def test_chat_without_the_model_key_is_503({{ client }}: AsyncClient) -> None:
+    with assistant.override(model=UNCONFIGURED):
+        response = await {{ client }}.post("/api/v1/chat", json={"message": "Why do cats purr?"})
+
+    assert response.status_code == 503
+    assert response.json()["error"] == {"code": "model_not_configured", "details": {"setting": "LLM_MODEL"}}
+    assert "ANTHROPIC_API_KEY" not in response.text
+
+
+async def test_a_streamed_chat_reports_the_failure_as_an_event({{ client }}: AsyncClient) -> None:
+    with assistant.override(model=UNCONFIGURED):
+        response = await {{ client }}.post("/api/v1/chat/stream", json={"message": "Why do cats purr?"})
+
+    events = [json.loads(line.removeprefix("data: ")) for line in response.text.splitlines() if line]
+    assert [event["type"] for event in events] == ["error", "done"]
+    assert events[0]["code"] == "model_not_configured"
+
+
+async def test_a_search_without_the_embedding_key_ends_the_stream_with_an_error({{ client }}: AsyncClient, monkeypatch: pytest.MonkeyPatch, no_keys: None) -> None:
+    monkeypatch.setattr(embeddings, "embed_query", real_embed_query)
+    embeddings._embedder.cache_clear()
+
+    response = await {{ client }}.post("/api/v1/chat/stream", json={"message": "Why do cats purr?"})
+
+    events = [json.loads(line.removeprefix("data: ")) for line in response.text.splitlines() if line]
+    assert [event["type"] for event in events] == ["error", "done"]
+
+
+def test_startup_names_the_models_that_cannot_be_used(no_keys: None, caplog: pytest.LogCaptureFixture) -> None:
+    assert warn_about_unusable_models(get_settings()) == ["LLM_MODEL", "EMBEDDING_MODEL"]
+    assert "LLM_MODEL is not usable" in caplog.text

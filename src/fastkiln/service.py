@@ -43,7 +43,7 @@ def add_client(project: Project, name: str) -> tuple[Path, str, bool]:
     """
     if not project.is_service:  # an agent has no shared/clients either
         raise ProjectError(
-            "`add client` is for the service project type: a monolith's modules call each other's interface."
+            "`add client` is for the service project type, where clients for other services live."
         )
     name = snake(name, "client").removesuffix("_client")
     path = project.root / "shared" / "clients" / f"{name}.py"

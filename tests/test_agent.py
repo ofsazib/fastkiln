@@ -37,6 +37,9 @@ def test_an_agent_has_a_knowledge_base_an_assistant_and_chat_routes(agent: Path)
         "app/api/v1/external/chat.py",
         "app/tests/conftest.py",
         "shared/llm/embeddings.py",
+        "shared/llm/errors.py",
+        "shared/llm/startup.py",
+        "app/tests/api/test_unconfigured_models.py",
     ):
         assert (agent / file).is_file(), file
     assert len(list((agent / "migrations/project/versions").glob("*_create_knowledge.py"))) == 1
@@ -127,7 +130,9 @@ def test_auth_guards_the_knowledge_base_and_the_chat(tmp_path: Path) -> None:
 
 def test_what_an_agent_refuses(agent: Path, tmp_path: Path) -> None:
     assert "Only the monolith type has modules" in fastkiln("add", "module", "billing", code=1)
-    assert "for the service project type" in fastkiln("add", "client", "billing", code=1)
+    refusal = fastkiln("add", "client", "billing", code=1)
+    assert "for the service project type" in refusal
+    assert "monolith" not in refusal
     assert "Use gateway or oidc" in fastkiln(
         "new", str(tmp_path / "a"), "--type", "agent", "--auth", "jwt", "-y", code=1
     )

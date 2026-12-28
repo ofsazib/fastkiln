@@ -5,9 +5,15 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+{% if architecture == "agent" %}
+from core.config import get_settings
+{% endif %}
 from db.engine import dispose_engine, get_engine
 {% if architecture == "service" %}
 from shared.clients import close_clients
+{% endif %}
+{% if architecture == "agent" %}
+from shared.llm.startup import warn_about_unusable_models
 {% endif %}
 {% if jobs == "taskiq" %}
 from shared.queue import broker
@@ -17,6 +23,9 @@ from shared.queue import broker
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     get_engine()
+{% if architecture == "agent" %}
+    warn_about_unusable_models(get_settings())
+{% endif %}
 {% if jobs == "taskiq" %}
     # The API only sends tasks; a worker process starts its own broker.
     if not broker.is_worker_process:
