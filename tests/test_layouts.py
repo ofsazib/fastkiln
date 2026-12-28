@@ -81,9 +81,10 @@ def ok(done: subprocess.CompletedProcess) -> str:
 @pytest.fixture(scope="module")
 def postgres() -> Iterator[tuple[str, int]]:
     """A throwaway Postgres container, with pgvector for the agent type: (container id, host port)."""
-    container = ok(
-        sh("docker", "run", "-d", "-P", "-e", "POSTGRES_PASSWORD=postgres", "pgvector/pgvector:pg17")
-    ).strip()
+    started = sh("docker", "run", "-d", "-P", "-e", "POSTGRES_PASSWORD=postgres", "pgvector/pgvector:pg17")
+    ok(started)
+    # Only stdout: when the image has to be pulled first, the progress goes to stderr.
+    container = started.stdout.strip()
     try:
         port = int(ok(sh("docker", "port", container, "5432/tcp")).splitlines()[0].rsplit(":", 1)[1])
         for _ in range(60):
