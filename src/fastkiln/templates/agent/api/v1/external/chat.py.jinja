@@ -1,0 +1,36 @@
+from fastapi import APIRouter{% if auth %}, Depends{% endif %}
+
+from fastapi.responses import StreamingResponse
+
+from app.api.deps.chat import AnswerQuestionServiceDep, StreamAnswerServiceDep
+from app.api.v1.schemas.chat import ChatAnswerRead
+from app.schemas.chat import ChatRequest
+{% if auth %}
+from shared.auth import get_current_user
+{% endif %}
+from shared.responses import ResponseModel
+from shared.types import SessionDep, StreamingSessionDep
+
+router = APIRouter(prefix="/chat"{% if auth %}, dependencies=[Depends(get_current_user)]{% endif %})
+
+
+@router.post("")
+async def chat(
+    body: ChatRequest,
+    db: SessionDep,
+    service: AnswerQuestionServiceDep,
+) -> ResponseModel[ChatAnswerRead]:
+    answer = await service.execute(db, body.message)
+    return ResponseModel.ok(ChatAnswerRead.model_validate(answer))
+
+
+@router.post("/stream")
+async def stream_chat(
+    body: ChatRequest,
+    db: StreamingSessionDep,
+    service: StreamAnswerServiceDep,
+) -> StreamingResponse:
+    """The same answer as server-sent events: `text` deltas, then `sources`, then `done`."""
+    events = service.execute(db, body.message)
+    lines = (f"data: {event.model_dump_json(exclude_none=True)}\n\n" async for event in events)
+    return StreamingResponse(lines, media_type="text/event-stream")

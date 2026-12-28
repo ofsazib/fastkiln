@@ -1,0 +1,49 @@
+from uuid import UUID
+
+from fastapi import APIRouter{% if auth %}, Depends{% endif %}, status
+
+from app.api.deps.documents import (
+    DeleteDocumentServiceDep,
+    IngestDocumentServiceDep,
+    ListDocumentsServiceDep,
+)
+from app.api.v1.schemas.documents import DocumentRead
+from app.schemas.documents import DocumentCreate
+{% if auth %}
+from shared.auth import get_current_user
+{% endif %}
+from shared.pagination import PageResult
+from shared.responses import ResponseModel
+from shared.types import PageParamsDep, SessionDep
+
+router = APIRouter(prefix="/documents"{% if auth %}, dependencies=[Depends(get_current_user)]{% endif %})
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def ingest_document(
+    body: DocumentCreate,
+    db: SessionDep,
+    service: IngestDocumentServiceDep,
+) -> ResponseModel[DocumentRead]:
+    document = await service.execute(db, body)
+    return ResponseModel.ok(DocumentRead.model_validate(document), message="Document added")
+
+
+@router.get("")
+async def list_documents(
+    params: PageParamsDep,
+    db: SessionDep,
+    service: ListDocumentsServiceDep,
+) -> ResponseModel[PageResult[DocumentRead]]:
+    page = await service.execute(db, params)
+    return ResponseModel.ok(PageResult[DocumentRead].model_validate(page))
+
+
+@router.delete("/{document_id}")
+async def delete_document(
+    document_id: UUID,
+    db: SessionDep,
+    service: DeleteDocumentServiceDep,
+) -> ResponseModel[None]:
+    await service.execute(db, document_id)
+    return ResponseModel.ok(None, message="Document deleted")

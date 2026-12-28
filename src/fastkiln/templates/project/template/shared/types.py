@@ -11,5 +11,7 @@ from shared.pagination import PageParams, page_params
 
 # scope="function": the commit runs before the response is sent, so a failed commit is an error response.
 SessionDep = Annotated[AsyncSession, Depends(get_async_db, scope="function")]
+# For a route that streams its response: the session stays open, and commits, after the last byte is sent.
+StreamingSessionDep = Annotated[AsyncSession, Depends(get_async_db)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 PageParamsDep = Annotated[PageParams, Depends(page_params)]

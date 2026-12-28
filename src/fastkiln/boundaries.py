@@ -103,7 +103,7 @@ root_packages =
 include_external_packages = True
 
 [importlinter:contract:platform]
-name = platform: core, db and shared never import the service's code
+name = platform: core, db and shared never import the project's own code
 type = forbidden
 source_modules =
     core
@@ -123,13 +123,14 @@ forbidden_modules =
     shared
 
 [importlinter:contract:layers]
-name = app: api and tasks -> services -> repositories -> models -> plain files
+name = app: api and tasks -> services -> agents -> repositories -> models -> plain files
 type = layers
 containers =
     app
 layers =
     (api) : (tasks)
     (services)
+    (agents)
     (repositories)
     (models)
     (policies) : (schemas) : (errors) : (enums) : (constants)
@@ -147,7 +148,10 @@ ignored_imports =
     app.api.deps.** -> app.repositories.**
 allow_indirect_imports = True
 unmatched_ignored_imports_alerting = none
+"""
 
+# A service reaches other systems only through its clients.
+SERVICE_CLIENTS = """
 [importlinter:contract:clients]
 name = app: other systems are called only through shared/clients
 type = forbidden
@@ -159,8 +163,10 @@ allow_indirect_imports = True
 """
 
 
-def render_contracts(modules: list[str], *, service: bool = False) -> str:
-    if service:
+def render_contracts(modules: list[str], *, architecture: str = "monolith") -> str:
+    if architecture == "service":
+        return SERVICE + SERVICE_CLIENTS
+    if architecture != "monolith":
         return SERVICE
     if not modules:
         return HEADER
@@ -175,7 +181,7 @@ def render_contracts(modules: list[str], *, service: bool = False) -> str:
 def write_contracts(project: Project) -> bool:
     """Rewrite .importlinter; return whether it changed."""
     path = project.root / ".importlinter"
-    content = render_contracts(project.modules(), service=project.is_service)
+    content = render_contracts(project.modules(), architecture=project.architecture)
     if path.is_file() and path.read_text() == content:
         return False
     path.write_text(content)

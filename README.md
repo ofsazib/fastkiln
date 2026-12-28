@@ -3,14 +3,15 @@
 Generate a FastAPI backend and add to it from the command line, the way `django-admin startproject`
 and `startapp` do for Django. The name is "fast" plus "kiln", the oven that fires clay into bricks.
 
-Two project types:
+Three project types:
 
 | `--type` | Generates | Its own code lives in |
 |---|---|---|
 | `monolith` (default) | A modular monolith: several modules in one app, each owning its tables and reachable only through its interface | `modules/<name>/` |
 | `service` | A microservice: one small service with its own database, internal-key routes for other services, and a client base for calling them | `app/` |
+| `agent` | An AI agent that answers from its own knowledge base (RAG): Pydantic AI, pgvector, document ingestion, and chat with streaming | `app/` |
 
-Both share the same platform (`core/`, `db/`, `shared/`), the same layers and the same `make check`.
+All three share the same platform (`core/`, `db/`, `shared/`), the same layers and the same `make check`.
 
 ## Use it
 
@@ -23,7 +24,7 @@ make up && make migrate && make run   # http://localhost:8000/docs
 make check                            # lint, types, import boundaries, rule greps, tests
 ```
 
-A service has no modules, so its commands take no module name:
+A service or an agent has no modules, so its commands take no module name:
 
 ```bash
 uv run fastkiln new ../orders --type service --yes
@@ -55,6 +56,25 @@ fastkiln add client billing              # a client for another service, in shar
   doesn't have.
 - `add module` and `add view` are refused: another module is another service, and data is shared through the API.
 - `make check` also refuses `httpx` in `app/`: other systems are called only through `shared/clients/`.
+
+## The agent type
+
+```bash
+uv run fastkiln new ../helpdesk --type agent --yes
+```
+
+- **Knowledge base:** `POST /api/v1/documents` splits a text into overlapping chunks, embeds each one and stores
+  them in Postgres with pgvector (an HNSW index on cosine distance).
+- **Assistant:** `app/agents/assistant.py` is a Pydantic AI agent with one tool, `search_knowledge`. The model
+  decides when to search. `POST /api/v1/chat` returns the answer with its sources; `POST /api/v1/chat/stream`
+  streams it as server-sent events.
+- **Models:** `LLM_MODEL` defaults to `anthropic:claude-opus-5-6` and `EMBEDDING_MODEL` to
+  `openai:text-embedding-3-small`. Both are Pydantic AI `<provider>:<model>` names, so another provider is a setting.
+- **Tests need no API key:** the generated tests run the assistant on Pydantic AI's `TestModel` and compute
+  embeddings locally. They test the wiring, not the quality of the answers.
+- It is laid out like a service (`app/`, one schema, one history) with an `agents` layer between `services` and
+  `repositories`. `--auth` may be `none`, `gateway` or `oidc`; `add module`, `add view` and `add client` are refused.
+- There is no conversation memory: each request is answered on its own.
 
 ## Database layouts
 
@@ -116,8 +136,8 @@ uv run pytest            # fast tests of the generator
 uv run pytest -m e2e     # per layout and option: generates a project, runs its `make check`, drives its migrations (needs Docker)
 ```
 
-Templates live in `src/fastkiln/templates/`: `project/` is a Copier template; `module/`, `resource/`, `example/`, `migrations/` and `pieces/` are plain Jinja.
+Templates live in `src/fastkiln/templates/`: `project/` is a Copier template; `module/`, `service/`, `agent/`, `users/`, `resource/`, `example/`, `migrations/` and `pieces/` are plain Jinja. The generators format what they write with ruff, using the target project's settings.
 
 ## Not built yet
 
-The AI agent project type; a workspace of several services; presets from a URL; updates to generated modules.
+Conversation memory for the agent type; a workspace of several services; presets from a URL; updates to generated modules.

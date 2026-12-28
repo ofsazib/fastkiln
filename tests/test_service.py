@@ -91,8 +91,8 @@ def test_add_client_writes_the_client_and_its_setting(service: Path) -> None:
 
 
 def test_what_a_service_refuses(service: Path, tmp_path: Path) -> None:
-    assert "create another service" in fastkiln("add", "module", "billing", code=1)
-    assert "shares its data through its API" in fastkiln(
+    assert "Only the monolith type has modules" in fastkiln("add", "module", "billing", code=1)
+    assert "Only the monolith type has modules" in fastkiln(
         "add", "view", "app", "invoice", "--columns", "id", code=1
     )
 

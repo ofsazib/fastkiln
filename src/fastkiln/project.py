@@ -27,9 +27,23 @@ class Project:
         return self.root / "modules"
 
     @property
+    def architecture(self) -> str:
+        return self.config.get("architecture", "monolith")
+
+    @property
     def is_service(self) -> bool:
         """A microservice: one module's layers, in `app/`, with its own database."""
-        return self.config.get("architecture", "monolith") == "service"
+        return self.architecture == "service"
+
+    @property
+    def is_agent(self) -> bool:
+        """An AI agent with retrieval: laid out like a service, plus `app/agents/` and pgvector."""
+        return self.architecture == "agent"
+
+    @property
+    def single_package(self) -> bool:
+        """Whether the project's own code is one package, `app/`, rather than modules."""
+        return self.architecture != "monolith"
 
     @property
     def schema_per_module(self) -> bool:
@@ -41,11 +55,11 @@ class Project:
 
     def package(self, module: str) -> str:
         """The import path of a module's code: `modules.billing`, or `app` in a service."""
-        return SERVICE_PACKAGE if self.is_service else f"modules.{module}"
+        return SERVICE_PACKAGE if self.single_package else f"modules.{module}"
 
     def api_base(self, module: str) -> str:
         """Where a module's version 1 routes are mounted."""
-        return "/api/v1" if self.is_service else f"/api/{module.replace('_', '-')}/v1"
+        return "/api/v1" if self.single_package else f"/api/{module.replace('_', '-')}/v1"
 
     @property
     def has_auth(self) -> bool:
@@ -56,7 +70,7 @@ class Project:
         return self.config.get("jobs", "none") == "taskiq"
 
     def module_dir(self, module: str) -> Path:
-        if self.is_service:
+        if self.single_package:
             return self.root / SERVICE_PACKAGE
         if module not in self.modules():
             raise ProjectError(
@@ -66,11 +80,11 @@ class Project:
 
     def table_name(self, module: str, noun: str) -> str:
         """A module's table: `invoices` in its own schema, or `billing_invoices` in a shared one."""
-        return noun if self.schema_per_module or self.is_service else f"{module}_{noun}"
+        return noun if self.schema_per_module or self.single_package else f"{module}_{noun}"
 
     def modules(self) -> list[str]:
-        """The registered modules, in migration order. A service is its one module, `app`."""
-        if self.is_service:
+        """The registered modules, in migration order. A service or an agent is its one module, `app`."""
+        if self.single_package:
             return [SERVICE_PACKAGE]
         source = (self.root / MODULES_FILE).read_text()
         for node in ast.parse(source).body:

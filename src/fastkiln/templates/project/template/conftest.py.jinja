@@ -4,6 +4,10 @@ import os
 
 # Set before the app is imported: settings are read once, and a test must never reach a real service.
 os.environ["APP_ENV"] = "test"
+{% if architecture == "agent" %}
+os.environ["PYDANTIC_AI_NO_BANNER"] = "1"
+os.environ["PYDANTIC_AI_NO_VERSION_CHECK"] = "1"
+{% endif %}
 
 from collections.abc import AsyncGenerator, Iterator
 
@@ -32,7 +36,7 @@ def database_url() -> Iterator[str]:
         return
     from testcontainers.community.postgres import PostgresContainer
 
-    with PostgresContainer("postgres:17-alpine", driver="asyncpg") as postgres:
+    with PostgresContainer("{{ 'pgvector/pgvector:pg17' if architecture == 'agent' else 'postgres:17-alpine' }}", driver="asyncpg") as postgres:
         yield postgres.get_connection_url()
 
 

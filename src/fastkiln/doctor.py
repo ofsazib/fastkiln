@@ -31,7 +31,7 @@ def diagnose(project: Project) -> list[str]:
     registered = project.modules()
 
     on_disk: list[str] = []
-    if not project.is_service:
+    if not project.single_package:
         on_disk = sorted(
             p.name for p in project.modules_dir.iterdir() if p.is_dir() and not p.name.startswith(("_", "."))
         )
@@ -47,7 +47,7 @@ def diagnose(project: Project) -> list[str]:
             problems.append(f"'{name}' is listed in modules/__init__.py but {where}/ doesn't exist.")
             continue
         # A service has no other modules to offer an interface to.
-        skipped = {"interface.py", "dto.py"} if project.is_service else set()
+        skipped = {"interface.py", "dto.py"} if project.single_package else set()
         expected = [file for file in _MODULE_FILES if file not in skipped]
         problems += [f"{where}/{file} is missing." for file in expected if not (folder / file).is_file()]
 
@@ -61,7 +61,7 @@ def diagnose(project: Project) -> list[str]:
                 f"modules/{name}/migrations/ exists, but the project keeps one history in migrations/project."
             )
 
-        if not project.schema_per_module and not project.is_service and (folder / "models").is_dir():
+        if not project.schema_per_module and not project.single_package and (folder / "models").is_dir():
             # The longest module name that prefixes a table owns it.
             for table, file in _table_names(folder / "models").items():
                 owner = max((m for m in registered if table.startswith(f"{m}_")), key=len, default=None)
@@ -84,7 +84,7 @@ def diagnose(project: Project) -> list[str]:
 
     contracts = project.root / ".importlinter"
     if not contracts.is_file() or contracts.read_text() != render_contracts(
-        registered, service=project.is_service
+        registered, architecture=project.architecture
     ):
         problems.append(".importlinter doesn't match the module list: run `fastkiln sync`.")
     if not (project.root / BASE).is_dir():

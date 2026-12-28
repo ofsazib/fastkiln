@@ -59,6 +59,13 @@ class {cls}(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 """
 
 
+# The same model in a service or an agent, whose own code is the `app` package.
+APP_MODEL = MODEL.replace(
+    "from db.base import TimestampMixin, UUIDPrimaryKeyMixin\nfrom modules.billing.models.base import Base",
+    "from app.models.base import Base\nfrom db.base import TimestampMixin, UUIDPrimaryKeyMixin",
+)
+
+
 def sh(
     *command: str, cwd: Path | None = None, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess:
@@ -73,9 +80,9 @@ def ok(done: subprocess.CompletedProcess) -> str:
 
 @pytest.fixture(scope="module")
 def postgres() -> Iterator[tuple[str, int]]:
-    """A throwaway Postgres container: (container id, host port)."""
+    """A throwaway Postgres container, with pgvector for the agent type: (container id, host port)."""
     container = ok(
-        sh("docker", "run", "-d", "-P", "-e", "POSTGRES_PASSWORD=postgres", "postgres:17-alpine")
+        sh("docker", "run", "-d", "-P", "-e", "POSTGRES_PASSWORD=postgres", "pgvector/pgvector:pg17")
     ).strip()
     try:
         port = int(ok(sh("docker", "port", container, "5432/tcp")).splitlines()[0].rsplit(":", 1)[1])
@@ -304,9 +311,7 @@ def test_service(
     ok(migrate("check"))
     assert psql("SELECT count(*) FROM invoices").strip() == "0"
 
-    (project / "app/models/payment.py").write_text(
-        MODEL.format(cls="Payment", table="payments").replace("modules.billing.models", "app.models")
-    )
+    (project / "app/models/payment.py").write_text(APP_MODEL.format(cls="Payment", table="payments"))
     assert migrate("check").returncode != 0
     versions = project / "migrations/project/versions"
     before = set(versions.glob("*.py"))
@@ -320,4 +325,78 @@ def test_service(
 
     ok(migrate("downgrade", "project", "base"))
     assert psql("SELECT to_regclass('payments') IS NULL").strip() == "t"
+    ok(migrate("upgrade"))
+
+
+# (auth, jobs, observability) for the agent type.
+AGENT_CASES = [("gateway", "taskiq", True), ("none", "none", False)]
+
+
+@pytest.mark.parametrize(
+    ("auth", "jobs", "observability"),
+    AGENT_CASES,
+    ids=["/".join(f"{v}" for v in case) for case in AGENT_CASES],
+)
+def test_agent(
+    auth: str,
+    jobs: str,
+    observability: bool,
+    postgres: tuple[str, int],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    container, port = postgres
+    project = tmp_path / "helpdesk"
+    database = f"helpdesk_{auth}"
+
+    options = ["--type", "agent", "--auth", auth, "--jobs", jobs, "--ci", "gitlab"]
+    options.append("--observability" if observability else "--no-observability")
+    result = runner.invoke(app, ["new", str(project), *options, "--yes"])
+    assert result.exit_code == 0, result.output
+    monkeypatch.chdir(project)
+    for arguments in (
+        ["resource", "feedback", "rating:int", "comment:text:optional", "--plural", "feedback_entries"],
+        ["service", "summarize_document", "--feature", "documents"],
+        ["task", "reindex_documents"],
+    ):
+        result = runner.invoke(app, ["add", *arguments])
+        assert result.exit_code == 0, result.output
+
+    # No model key is set: the project's tests must not need one.
+    keyless = {k: v for k, v in os.environ.items() if k not in {"ANTHROPIC_API_KEY", "OPENAI_API_KEY"}}
+    ok(sh("uv", "sync", "--quiet", cwd=project))
+    ok(sh("make", "check", cwd=project, env=keyless))
+    assert "No problems found." in runner.invoke(app, ["doctor"]).output
+    assert "Already up to date" in runner.invoke(app, ["update", "--allow-dirty"]).output
+
+    def psql(sql: str, db: str = database) -> str:
+        return ok(sh("docker", "exec", container, "psql", "-U", "postgres", "-d", db, "-Atc", sql))
+
+    psql(f"CREATE DATABASE {database}", db="postgres")
+    env = {**keyless, "DATABASE_URL": f"postgresql+asyncpg://postgres:postgres@localhost:{port}/{database}"}
+
+    def migrate(*arguments: str) -> subprocess.CompletedProcess:
+        return sh("uv", "run", "python", "-m", "migrations", *arguments, cwd=project, env=env)
+
+    ok(migrate("upgrade"))
+    # The generated models and migration agree, vector column and HNSW index included.
+    ok(migrate("check"))
+    assert psql("SELECT count(*) FROM pg_extension WHERE extname = 'vector'").strip() == "1"
+    assert "hnsw" in psql("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_chunks_embedding'")
+
+    (project / "app/models/payment.py").write_text(APP_MODEL.format(cls="Payment", table="payments"))
+    assert migrate("check").returncode != 0
+    versions = project / "migrations/project/versions"
+    before = set(versions.glob("*.py"))
+    ok(migrate("revision", "project", "-m", "create payments"))
+    (revision,) = set(versions.glob("*.py")) - before
+    source = revision.read_text()
+    assert '"payments"' in source
+    assert not any(other in source for other in ("chunks", "documents", "feedback")), source
+    ok(migrate("upgrade"))
+    ok(migrate("check"))
+    ok(sh("make", "lint", cwd=project))
+
+    ok(migrate("downgrade", "project", "base"))
+    assert psql("SELECT to_regclass('chunks') IS NULL").strip() == "t"
     ok(migrate("upgrade"))

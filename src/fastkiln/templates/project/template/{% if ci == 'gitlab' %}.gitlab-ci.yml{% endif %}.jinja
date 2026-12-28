@@ -5,7 +5,7 @@ check:
   stage: check
   image: ghcr.io/astral-sh/uv:bookworm-slim
   services:
-    - name: postgres:17-alpine
+    - name: {{ 'pgvector/pgvector:pg17' if architecture == 'agent' else 'postgres:17-alpine' }}
       alias: postgres
   variables:
     POSTGRES_PASSWORD: postgres

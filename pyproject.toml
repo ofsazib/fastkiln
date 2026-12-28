@@ -1,10 +1,10 @@
 [project]
 name = "fastkiln"
 version = "0.1.0"
-description = "Generate FastAPI backends (modular monoliths and microservices) and scaffold inside them"
+description = "Generate FastAPI backends (modular monoliths, microservices, AI agents) and scaffold inside them"
 readme = "README.md"
 requires-python = ">=3.12"
-keywords = ["fastapi", "scaffold", "generator", "template", "modular-monolith", "microservice", "sqlalchemy", "alembic"]
+keywords = ["fastapi", "scaffold", "generator", "template", "modular-monolith", "microservice", "ai-agent", "rag", "sqlalchemy", "alembic"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
@@ -19,6 +19,7 @@ dependencies = [
     "copier>=9.4",
     "jinja2>=3.1",
     "pyyaml>=6.0",
+    "ruff>=0.8",
     "typer>=0.15",
 ]
 
@@ -26,7 +27,7 @@ dependencies = [
 fastkiln = "fastkiln.cli:app"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8"]
+dev = ["pytest>=8"]
 
 [build-system]
 requires = ["hatchling"]

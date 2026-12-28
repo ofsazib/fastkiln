@@ -7,6 +7,9 @@ Create Date: ${create_date}
 
 from collections.abc import Sequence
 
+{% if architecture == "agent" %}
+import pgvector.sqlalchemy
+{% endif %}
 import sqlalchemy as sa
 from alembic import op
 ${imports if imports else ""}

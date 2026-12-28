@@ -33,6 +33,7 @@ architecture:
   choices:
     "A modular monolith: several modules in one app, each owning its tables": monolith
     "A microservice: one small service with its own database": service
+    "An AI agent with retrieval (RAG): Pydantic AI and pgvector": agent
   default: monolith
 
 schema_strategy:
@@ -63,8 +64,8 @@ auth:
     "External OIDC provider: bearer tokens verified by its published keys (JWKS)": oidc
   default: none
   validator: >-
-    {% if architecture == 'service' and auth == 'jwt' %}
-    Built-in JWT adds a users module, which a single service doesn't have. Use gateway or oidc,
+    {% if architecture != 'monolith' and auth == 'jwt' %}
+    Built-in JWT adds a users module, which only the monolith has. Use gateway or oidc,
     or build the monolith type.
     {% endif %}
 
@@ -93,12 +94,12 @@ ci:
 # Derived, not asked: a service has one schema and one migration history.
 layout_schema:
   type: str
-  default: "{{ 'single' if architecture == 'service' else schema_strategy }}"
+  default: "{{ 'single' if architecture != 'monolith' else schema_strategy }}"
   when: false
 
 layout_migrations:
   type: str
-  default: "{{ 'project' if architecture == 'service' else migration_strategy }}"
+  default: "{{ 'project' if architecture != 'monolith' else migration_strategy }}"
   when: false
 
 fastkiln_version:

@@ -23,7 +23,7 @@ from modules import MODULES
 {% endif %}
 from shared.queue import broker
 
-{% if architecture == "service" %}
+{% if architecture != "monolith" %}
 # Importing every file in app/tasks/ is what registers its tasks with the broker.
 if find_spec("app.tasks") is not None:
     import app.tasks

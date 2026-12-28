@@ -1,0 +1,75 @@
+from uuid import uuid4
+
+from httpx import AsyncClient
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.chunk import Chunk
+
+URL = "/api/v1/documents"
+LONG = " ".join(f"word{n}" for n in range(600))
+
+
+async def ingest(client: AsyncClient, title: str = "Cats", content: str = "Cats purr when content.") -> dict:
+    response = await client.post(URL, json={"title": title, "content": content, "source": "notes.md"})
+    assert response.status_code == 201, response.text
+    return response.json()["data"]
+
+
+async def chunk_count(db: AsyncSession) -> int:
+    return await db.scalar(select(func.count()).select_from(Chunk)) or 0
+
+
+async def test_ingest_stores_the_document_in_chunks(
+    {{ client }}: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    short = await ingest({{ client }})
+    long = await ingest({{ client }}, title="Long", content=LONG)
+
+    assert short["chunk_count"] == 1
+    assert short["source"] == "notes.md"
+    assert long["chunk_count"] > 1
+    assert await chunk_count(db_session) == short["chunk_count"] + long["chunk_count"]
+{% if auth %}
+
+
+async def test_the_knowledge_base_needs_a_signed_in_user(client: AsyncClient) -> None:
+    assert (await client.get(URL)).status_code == 401
+    assert (await client.post(URL, json={"title": "t", "content": "c"})).status_code == 401
+{% endif %}
+
+
+async def test_ingest_refuses_an_empty_document({{ client }}: AsyncClient) -> None:
+    response = await {{ client }}.post(URL, json={"title": "Empty", "content": ""})
+
+    assert response.status_code == 422
+
+
+async def test_list_shows_the_documents({{ client }}: AsyncClient) -> None:
+    await ingest({{ client }}, title="First")
+    await ingest({{ client }}, title="Second")
+
+    page = (await {{ client }}.get(URL)).json()["data"]
+
+    assert page["total"] == 2
+    assert {item["title"] for item in page["items"]} == {"First", "Second"}
+
+
+async def test_delete_removes_the_document_and_its_chunks(
+    {{ client }}: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    document = await ingest({{ client }}, content=LONG)
+
+    assert (await {{ client }}.delete(f"{URL}/{document['id']}")).status_code == 200
+
+    assert (await {{ client }}.get(URL)).json()["data"]["total"] == 0
+    assert await chunk_count(db_session) == 0
+
+
+async def test_delete_unknown_document_is_404({{ client }}: AsyncClient) -> None:
+    response = await {{ client }}.delete(f"{URL}/{uuid4()}")
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "document_not_found"

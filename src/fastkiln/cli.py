@@ -14,6 +14,7 @@ from fastkiln import __version__
 from fastkiln.auth import add_users_module
 from fastkiln.boundaries import write_contracts
 from fastkiln.doctor import diagnose
+from fastkiln.formatting import format_python
 from fastkiln.modules import add_module
 from fastkiln.pieces import add_service, add_task, add_view
 from fastkiln.presets import load_preset, to_answer
@@ -36,6 +37,7 @@ class MigrationStrategy(StrEnum):
 class ProjectType(StrEnum):
     monolith = "monolith"
     service = "service"
+    agent = "agent"
 
 
 class Auth(StrEnum):
@@ -90,7 +92,8 @@ def new(
         ProjectType | None,
         typer.Option(
             "--type",
-            help="monolith: several modules in one app. service: one small service with its own database.",
+            help="monolith: several modules in one app. service: one small service with its own database. "
+            "agent: an AI agent with retrieval, on Pydantic AI and pgvector.",
         ),
     ] = None,
     schema: Annotated[
@@ -145,15 +148,15 @@ def new(
     try:
         data: dict[str, object] = dict(load_preset(preset)) if preset else {}
         data |= dict(to_answer(option, value) for option, value in flags.items() if value is not None)
-        if data.get("architecture") == "service":
+        if data.get("architecture", "monolith") != "monolith":
             if data.get("auth") == "jwt":
                 raise ProjectError(
-                    "--auth jwt adds a users module, which a single service doesn't have. "
+                    "--auth jwt adds a users module, which only the monolith type has. "
                     "Use gateway or oidc, or the monolith type."
                 )
             if "schema_strategy" in data or "migration_strategy" in data:
                 raise ProjectError(
-                    "A service has one schema and one migration history: drop --schema and --migrations."
+                    "This type has one schema and one migration history: drop --schema and --migrations."
                 )
     except ProjectError as error:
         raise _fail(error) from error
@@ -163,17 +166,17 @@ def new(
     save_base(path, path)  # before anything else is added: this is what `fastkiln update` merges against
     project = find_project(path)
     write_contracts(project)
-    if project.is_service:
-        add_app_package(project)
+    if project.single_package:
+        format_python(add_app_package(project))
     elif project.config.get("auth") == "jwt":
-        add_users_module(project)
+        format_python(add_users_module(project))
 
     typer.secho(f"Created {path}", fg=typer.colors.GREEN)
     typer.echo("\nNext:")
     for step in (
         f"cd {path}",
         "uv sync",
-        "fastkiln add resource <name>" if project.is_service else "fastkiln add module <name> --example",
+        "fastkiln add resource <name>" if project.single_package else "fastkiln add module <name> --example",
         "make up",
         "make migrate",
         "make run",
@@ -183,9 +186,9 @@ def new(
 
 def _in_module(project: Project, first: str, second: str | None, what: str) -> tuple[str, str]:
     """Read `[MODULE] NAME`: a monolith needs the module, a service has only its own code."""
-    if project.is_service:
+    if project.single_package:
         if second is not None:
-            raise ProjectError(f"A service has no modules: give only the {what} name.")
+            raise ProjectError(f"This project has no modules: give only the {what} name.")
         return SERVICE_PACKAGE, first
     if second is None:
         raise ProjectError(f"Give the module, then the {what} name.")
@@ -202,11 +205,14 @@ def add_module_command(
     """Create modules/<name>/ in the standard layout and register it in the app. Monolith only."""
     try:
         project = find_project()
-        if project.is_service:
-            raise ProjectError("A service is one module, in app/. For another one, create another service.")
+        if project.single_package:
+            raise ProjectError(
+                "This project's code is one package, app/. Only the monolith type has modules."
+            )
         written = add_module(project, name, example=example)
     except ProjectError as error:
         raise _fail(error) from error
+    format_python(written)
 
     typer.secho(f"Created module '{name}' ({len(written)} files) in modules/{name}/", fg=typer.colors.GREEN)
     typer.echo(f"  routes      /api/{name.replace('_', '-')}/v1/...")
@@ -316,9 +322,9 @@ def add_view_command(
     """
     try:
         project = find_project()
-        if project.is_service:
+        if project.single_package:
             raise ProjectError(
-                "A published view lets other modules join a table. A service shares its data through its API."
+                "A published view lets other modules join a table. Only the monolith type has modules."
             )
         names = [column.strip() for column in columns.split(",") if column.strip()]
         written = add_view(project, module, resource, names)
@@ -346,6 +352,7 @@ def add_client_command(
 
 
 def _report(project: Project, title: str, written: list[Path]) -> None:
+    format_python(written)
     typer.secho(f"{title} ({len(written)} file{'s' if len(written) != 1 else ''})", fg=typer.colors.GREEN)
     for path in sorted(written):
         typer.echo(f"  {path.relative_to(project.root)}")

@@ -20,7 +20,13 @@ dependencies = [
     "opentelemetry-instrumentation-sqlalchemy>=0.49b0",
     "opentelemetry-sdk>=1.28",
 {% endif %}
+{% if architecture == "agent" %}
+    "pgvector>=0.4",
+{% endif %}
     "pydantic{% if auth == "jwt" %}[email]{% endif %}>=2.9",
+{% if architecture == "agent" %}
+    "pydantic-ai-slim[anthropic,openai]>=2.0",
+{% endif %}
     "pydantic-settings>=2.6",
 {% if auth == "jwt" %}
     "pyjwt>=2.9",
@@ -64,7 +70,7 @@ observability = {{ observability | lower }}
 ci = "{{ ci }}"
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "{{ "app" if architecture == "service" else "modules" }}"]
+testpaths = ["tests", "{{ "app" if architecture != "monolith" else "modules" }}"]
 pythonpath = ["."]
 addopts = "--import-mode=importlib -q"
 asyncio_mode = "auto"
@@ -88,14 +94,14 @@ max-returns = 6
 max-statements = 50
 
 [tool.ruff.lint.isort]
-known-first-party = ["core", "db", "shared", "{{ "app" if architecture == "service" else "modules" }}", "migrations"]
+known-first-party = ["core", "db", "shared", "{{ "app" if architecture != "monolith" else "modules" }}", "migrations"]
 
 [tool.ruff.lint.per-file-ignores]
 # Tests assert, and their made-up secrets are not secrets.
 "**/tests/**" = ["S101", "S105", "S106", "PLR0913"]
 "conftest.py" = ["S101", "E402"]
 # A route's parameters are the request's fields.
-"{{ "app" if architecture == "service" else "modules/*" }}/api/**" = ["PLR0913"]
+"{{ "app" if architecture != "monolith" else "modules/*" }}/api/**" = ["PLR0913"]
 "scripts/**" = ["T20"]
 "migrations/__main__.py" = ["T20"]
 

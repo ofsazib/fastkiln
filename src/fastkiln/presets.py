@@ -27,7 +27,7 @@ OPTIONS: dict[str, tuple[str, tuple[object, ...] | None]] = {
     "name": ("project_name", None),
     "description": ("description", None),
     "python": ("python_version", ("3.12", "3.13", "3.14")),
-    "type": ("architecture", ("monolith", "service")),
+    "type": ("architecture", ("monolith", "service", "agent")),
     "schema": ("schema_strategy", ("per-module", "shared")),
     "migrations": ("migration_strategy", ("per-module", "project")),
     "auth": ("auth", ("none", "jwt", "gateway", "oidc")),

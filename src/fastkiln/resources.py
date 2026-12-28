@@ -65,7 +65,7 @@ def _context(project: Project, resource: Resource) -> dict[str, object]:
         "pkg": pkg,
         "api_base": project.api_base(resource.module),
         # Error codes are unique across the app: a module's name keeps two modules' codes apart.
-        "code_prefix": "" if project.is_service else f"{resource.module}_",
+        "code_prefix": "" if project.single_package else f"{resource.module}_",
         "r": resource.name,
         "rs": resource.plural,
         "R": resource.cls,
@@ -73,7 +73,7 @@ def _context(project: Project, resource: Resource) -> dict[str, object]:
         "route": kebab(resource.plural),
         "label": resource.name.replace("_", " ").capitalize(),
         "table": project.table_name(resource.module, resource.plural),
-        "schema": resource.module if project.schema_per_module and not project.is_service else None,
+        "schema": resource.module if project.schema_per_module and not project.single_package else None,
         "fields": fields,
         "auth": project.has_auth,
         # Signed-in tests use the fixture that skips the real auth check.

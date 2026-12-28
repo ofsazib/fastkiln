@@ -1,0 +1,69 @@
+import json
+
+from httpx import AsyncClient
+from pydantic_ai.models.test import TestModel
+
+URL = "/api/v1/chat"
+
+
+async def add_document(client: AsyncClient, title: str, content: str) -> dict:
+    response = await client.post("/api/v1/documents", json={"title": title, "content": content})
+    assert response.status_code == 201, response.text
+    return response.json()["data"]
+
+
+async def test_the_answer_comes_with_the_passages_that_were_searched({{ client }}: AsyncClient) -> None:
+    document = await add_document({{ client }}, "Cats", "Cats purr when they are content.")
+
+    response = await {{ client }}.post(URL, json={"message": "Why do cats purr?"})
+
+    data = response.json()["data"]
+    assert response.status_code == 200, response.text
+    # The scripted model answers with what its tools returned: the passage reached the model.
+    assert "Cats purr when they are content." in data["answer"]
+    assert [source["document_id"] for source in data["sources"]] == [document["id"]]
+    assert data["sources"][0]["excerpt"] == "Cats purr when they are content."
+
+
+async def test_the_assistant_is_offered_the_search_tool(
+    {{ client }}: AsyncClient,
+    no_real_models: TestModel,
+) -> None:
+    await {{ client }}.post(URL, json={"message": "Anything?"})
+
+    parameters = no_real_models.last_model_request_parameters
+    assert parameters is not None
+    assert [tool.name for tool in parameters.function_tools] == ["search_knowledge"]
+
+
+async def test_an_empty_knowledge_base_still_answers({{ client }}: AsyncClient) -> None:
+    response = await {{ client }}.post(URL, json={"message": "Anything?"})
+
+    assert response.status_code == 200
+    assert response.json()["data"]["sources"] == []
+{% if auth %}
+
+
+async def test_chat_needs_a_signed_in_user(client: AsyncClient) -> None:
+    assert (await client.post(URL, json={"message": "hi"})).status_code == 401
+    assert (await client.post(f"{URL}/stream", json={"message": "hi"})).status_code == 401
+{% endif %}
+
+
+async def test_chat_refuses_an_empty_message({{ client }}: AsyncClient) -> None:
+    assert (await {{ client }}.post(URL, json={"message": ""})).status_code == 422
+
+
+async def test_a_streamed_answer_is_text_then_sources_then_done({{ client }}: AsyncClient) -> None:
+    document = await add_document({{ client }}, "Cats", "Cats purr when they are content.")
+
+    response = await {{ client }}.post(f"{URL}/stream", json={"message": "Why do cats purr?"})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = [json.loads(line.removeprefix("data: ")) for line in response.text.splitlines() if line]
+    kinds = [event["type"] for event in events]
+    assert kinds[-2:] == ["sources", "done"]
+    assert set(kinds[:-2]) == {"text"}
+    assert "Cats purr" in "".join(event["delta"] for event in events[:-2])
+    assert [source["document_id"] for source in events[-2]["sources"]] == [document["id"]]

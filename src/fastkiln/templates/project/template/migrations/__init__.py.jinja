@@ -34,7 +34,7 @@ from modules import MODULES
 {% endif %}
 
 ROOT = Path(__file__).resolve().parent.parent
-{% if architecture == "service" %}
+{% if architecture != "monolith" %}
 MODULES = ("app",)  # the service's own code is its one module
 {% endif %}
 # Two deploys starting at once must not migrate at the same time.

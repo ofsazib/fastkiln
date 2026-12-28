@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17-alpine
+        image: {{ 'pgvector/pgvector:pg17' if architecture == 'agent' else 'postgres:17-alpine' }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: test

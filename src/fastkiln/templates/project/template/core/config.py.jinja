@@ -35,6 +35,15 @@ class Settings(BaseSettings):
     # The key this service sends when it calls another service.
     INTERNAL_API_KEY: str = ""
 {% endif %}
+{% if architecture == "agent" %}
+
+    # `<provider>:<model>`; the provider's API key comes from its own variable (ANTHROPIC_API_KEY, ...).
+    LLM_MODEL: str = "anthropic:claude-opus-5-6"
+    # Changing the embedding model usually changes the vector size: see app/models/chunk.py.
+    EMBEDDING_MODEL: str = "openai:text-embedding-3-small"
+    # How many passages a knowledge-base search hands to the model.
+    RAG_TOP_K: int = 5
+{% endif %}
 {% if jobs == "taskiq" %}
 
     REDIS_URL: str = "redis://localhost:6379/0"

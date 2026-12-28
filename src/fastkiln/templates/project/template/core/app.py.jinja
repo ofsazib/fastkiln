@@ -1,4 +1,4 @@
-{% if architecture == "service" %}
+{% if architecture != "monolith" %}
 """The app factory: middleware, error handlers and the service's routes."""
 
 from fastapi import FastAPI
@@ -35,7 +35,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_error_handlers(app)
     app.include_router(health_router)
 
-{% if architecture == "service" %}
+{% if architecture != "monolith" %}
     # The routes live under /api/v<n>/...
     app.include_router(api_router, prefix=settings.API_PREFIX)
 {% else %}
