@@ -8,6 +8,7 @@
 and more commands add modules, resources, services and tasks that follow its rules.
 
 [![CI](https://github.com/ofsazib/fastkiln/actions/workflows/ci.yml/badge.svg)](https://github.com/ofsazib/fastkiln/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/fastkiln.svg)](https://pypi.org/project/fastkiln/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.12 | 3.13 | 3.14](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue.svg)](pyproject.toml)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -26,7 +27,7 @@ and more commands add modules, resources, services and tasks that follow its rul
 ---
 
 > [!NOTE]
-> fastkiln is at version 0.1 and not yet on PyPI. The command line and the generated layout may
+> fastkiln is at version 0.1, an alpha. The command line and the generated layout may
 > still change before 1.0. The name is "fast" plus "kiln", the oven that fires clay into bricks.
 
 ## Why
@@ -54,10 +55,10 @@ Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), and Docker for the
 Generated projects are tested on Python 3.12, 3.13 and 3.14, on macOS and Linux. They rely on `make`,
 so on Windows use WSL.
 
-Install the command from this repository:
+Install the command:
 
 ```bash
-uv tool install git+https://github.com/ofsazib/fastkiln
+uv tool install fastkiln
 ```
 
 Create a project and add a module with a working example:
