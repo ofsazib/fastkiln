@@ -521,8 +521,8 @@ It covers what `fastkiln new` wrote: the platform, the migration runner and conf
 
 ## Contributing
 
-Issues and pull requests are welcome. For a larger change, open an issue first so the approach can
-be agreed before you write it.
+Issues, feedback and pull requests are welcome; [CONTRIBUTING.md](CONTRIBUTING.md) has the details.
+For a larger change, open an issue first so the approach can be agreed before you write it.
 
 ```bash
 git clone https://github.com/ofsazib/fastkiln && cd fastkiln
