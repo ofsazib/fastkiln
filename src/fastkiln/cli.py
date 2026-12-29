@@ -59,7 +59,11 @@ class CI(StrEnum):
     gitlab = "gitlab"
 
 
-app = typer.Typer(no_args_is_help=True, add_completion=False, help=__doc__)
+app = typer.Typer(
+    no_args_is_help=True,
+    add_completion=False,
+    help="Create a FastAPI project, then add modules, resources and more inside it.",
+)
 add_app = typer.Typer(no_args_is_help=True, help="Add a piece to the project in the current folder.")
 app.add_typer(add_app, name="add")
 
