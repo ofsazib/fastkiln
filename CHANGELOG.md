@@ -14,7 +14,7 @@ First version. Three project types: the modular monolith, the microservice and t
   - Presets: a YAML file of these choices.
 - `fastkiln new --type service`: one small service with its own database: the same layers in `app/`,
   internal-key routes for other services, and a client base for calling them (`fastkiln add client`).
-- `fastkiln new --type agent`: an AI agent that answers from its own knowledge base: Pydantic AI, pgvector,
+- `fastkiln new --type agent` (experimental: not yet run against a live model provider): an AI agent that answers from its own knowledge base: Pydantic AI, pgvector,
   document ingestion, and chat with streaming. Its tests need no API key.
 - `fastkiln add module | resource | service | task | view`. Generated files are formatted with ruff.
 - `fastkiln update`: a three-way merge of the platform files with the installed version's templates.

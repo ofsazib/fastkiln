@@ -33,7 +33,7 @@ architecture:
   choices:
     "A modular monolith: several modules in one app, each owning its tables": monolith
     "A microservice: one small service with its own database": service
-    "An AI agent with retrieval (RAG): Pydantic AI and pgvector": agent
+    "An AI agent with retrieval (RAG): Pydantic AI and pgvector (experimental)": agent
   default: monolith
 
 schema_strategy:

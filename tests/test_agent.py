@@ -66,6 +66,12 @@ def test_an_agent_depends_on_pydantic_ai_and_pgvector_and_runs_on_a_pgvector_dat
     config = (agent / "core/config.py").read_text()
     assert 'LLM_MODEL: str = "anthropic:claude-opus-5-6"' in config
     assert "An AI agent" in (agent / "README.md").read_text()
+    assert "Experimental" in (agent / "README.md").read_text()
+
+
+def test_creating_an_agent_says_it_is_experimental(tmp_path: Path) -> None:
+    assert "experimental" in fastkiln("new", str(tmp_path / "helpdesk"), "--type", "agent", "--yes")
+    assert "experimental" not in fastkiln("new", str(tmp_path / "orders"), "--type", "service", "--yes")
 
 
 def test_the_other_types_have_no_agent_pieces(tmp_path: Path) -> None:

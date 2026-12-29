@@ -94,7 +94,7 @@ Leave out `--yes` and `fastkiln new` asks each question instead of taking the de
 |---|---|---|
 | `monolith` (default) | A modular monolith: several modules in one app, each owning its tables and reachable only through its interface | `modules/<name>/` |
 | `service` | A microservice: one small service with its own database, internal-key routes for other services, and a client base for calling them | `app/` |
-| `agent` | An AI agent that answers from its own knowledge base (RAG): Pydantic AI, pgvector, document ingestion, and chat with streaming | `app/` |
+| `agent` (experimental) | An AI agent that answers from its own knowledge base (RAG): Pydantic AI, pgvector, document ingestion, and chat with streaming | `app/` |
 
 **Which one?** Pick `monolith` for a product with several business areas and one team or a few: you get
 clear ownership without running a distributed system. Pick `service` when the thing is small, owns its
@@ -333,6 +333,12 @@ flowchart LR
 A service-shaped project whose job is answering questions from its own documents. It adds one layer,
 `agents`, between `services` and `repositories`.
 
+> [!WARNING]
+> **Experimental.** Everything around the model is tested: chunking, storage, search order, tool calls,
+> streaming, and what happens without an API key. The assistant has not yet been run against a live
+> provider, so the default instructions and retrieval settings are untuned. Expect to adjust them, and
+> please [open an issue](https://github.com/ofsazib/fastkiln/issues) with what you find.
+
 ```text
 helpdesk/
 ├── core/  db/                       # the platform, as above
@@ -506,7 +512,7 @@ It covers what `fastkiln new` wrote: the platform, the migration runner and conf
 
 ## Roadmap
 
-- Conversation memory for the agent type
+- The agent type out of experimental: runs against live providers, tuned defaults, conversation memory
 - A workspace of several services behind a gateway
 - Presets loaded from a URL
 - Updates for generated modules, not only the platform

@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKIP = {".venv", "__pycache__", ".git", "scripts"}
+SKIP = {"__pycache__", "scripts"}
 # Where the business code lives: modules/ in a monolith, app/ in a service.
 CODE = {"modules", "app"}
 
@@ -43,7 +43,8 @@ def main() -> int:
     failures = 0
     for path in sorted(ROOT.rglob("*.py")):
         relative = path.relative_to(ROOT)
-        if SKIP.intersection(relative.parts):
+        # Hidden folders hold other people's code: the virtual environment, caches, a CI runner's files.
+        if SKIP.intersection(relative.parts) or any(part.startswith(".") for part in relative.parts):
             continue
         source = path.read_text()
         for rule, pattern, applies in RULES:

@@ -178,6 +178,12 @@ def new(
         format_python(add_users_module(project))
 
     typer.secho(f"Created {path}", fg=typer.colors.GREEN)
+    if project.is_agent:
+        typer.secho(
+            "The agent type is experimental: it has not yet been run against a live model provider. "
+            "See its README.",
+            fg=typer.colors.YELLOW,
+        )
     typer.echo("\nNext:")
     for step in (
         f"cd {path}",

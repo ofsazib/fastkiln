@@ -405,3 +405,63 @@ def test_agent(
     ok(migrate("downgrade", "project", "base"))
     assert psql("SELECT to_regclass('chunks') IS NULL").strip() == "t"
     ok(migrate("upgrade"))
+
+
+# A commit of this repository from before several template changes: the DEBUG setting was removed,
+# the JWT secret rules tightened, and tests added. Old enough to make an update do real work.
+OLDER_FASTKILN = "5ad6a23"
+REPOSITORY = Path(__file__).resolve().parent.parent
+
+
+def test_update_from_an_older_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A project made by an older fastkiln, edited by hand, then brought up to this one."""
+    if sh("git", "cat-file", "-e", f"{OLDER_FASTKILN}^{{commit}}", cwd=REPOSITORY).returncode != 0:
+        pytest.skip(f"this checkout has no commit {OLDER_FASTKILN} (a shallow clone, or rewritten history)")
+    project = tmp_path / "shop"
+
+    def older(*arguments: str, cwd: Path = tmp_path) -> None:
+        source = f"git+file://{REPOSITORY}@{OLDER_FASTKILN}"
+        ok(sh("uvx", "--quiet", "--from", source, "fastkiln", *arguments, cwd=cwd))
+
+    def git(*arguments: str) -> None:
+        ok(sh("git", "-c", "user.name=dev", "-c", "user.email=dev@example.com", *arguments, cwd=project))
+
+    older("new", str(project), "--auth", "jwt", "--jobs", "taskiq", "--yes")
+    older("add", "module", "billing", "--example", cwd=project)
+    assert "DEBUG" in (project / "core/config.py").read_text()
+
+    # What a developer does to generated files between releases.
+    config = project / "core/config.py"
+    config.write_text(
+        config.read_text().replace(
+            '    LOG_LEVEL: str = "INFO"\n', '    LOG_LEVEL: str = "INFO"\n    STRIPE_TIMEOUT: float = 10.0\n'
+        )
+    )
+    with (project / "Makefile").open("a") as makefile:
+        makefile.write("\nseed:\n\tuv run python scripts/seed.py\n")
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-qm", "generated, then edited")
+
+    monkeypatch.chdir(project)
+    result = runner.invoke(app, ["update"])
+    assert result.exit_code == 0, result.output
+    assert "Conflicts" not in result.output, result.output
+    assert "core/config.py" in result.output.split("Merged with your changes:")[1]
+
+    merged = config.read_text()
+    assert "STRIPE_TIMEOUT: float = 10.0" in merged  # ours
+    assert "DEBUG" not in merged  # theirs
+    assert "at least 32 bytes" in merged  # theirs
+    assert "seed:" in (project / "Makefile").read_text()
+    assert (project / "tests/test_errors.py").is_file()
+    assert not [
+        p
+        for p in project.rglob("*")
+        if p.is_file() and ".venv" not in p.parts and p.suffix == ".py" and "<<<<<<<" in p.read_text()
+    ]
+
+    # The updated platform still works with modules the older version generated.
+    ok(sh("uv", "sync", "--quiet", cwd=project))
+    ok(sh("make", "check", cwd=project))
+    assert "No problems found." in runner.invoke(app, ["doctor"]).output

@@ -45,6 +45,28 @@ def test_an_unexpected_error_can_never_be_answered_with_a_traceback(project: Pat
     assert (project / "tests/test_errors.py").is_file()
 
 
+def test_the_rule_check_reads_only_the_projects_own_code(project: Path) -> None:
+    """A CI runner may keep a dependency cache inside the project folder; its code is not ours to judge."""
+    import subprocess
+    import sys
+
+    cached = project / ".uv-cache/archive/sqlalchemy/engine.py"
+    cached.parent.mkdir(parents=True)
+    cached.write_text("def make():\n    return create_async_engine('x')\n")
+
+    done = subprocess.run(
+        [sys.executable, "scripts/check_rules.py"], cwd=project, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stdout
+
+    (project / "shared/leak.py").write_text("def make():\n    return create_async_engine('x')\n")
+    done = subprocess.run(
+        [sys.executable, "scripts/check_rules.py"], cwd=project, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 1
+    assert "shared/leak.py:2: only db/ creates an engine" in done.stdout
+
+
 def test_new_refuses_a_folder_that_is_not_empty(project: Path) -> None:
     result = runner.invoke(app, ["new", str(project), "--yes"])
 
@@ -72,6 +94,24 @@ def test_add_module_creates_registers_and_guards_it(project: Path) -> None:
     contracts = (project / ".importlinter").read_text()
     assert "[importlinter:contract:billing-public]" in contracts
     assert "    modules.billing\n" in contracts
+
+
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_the_module_list_is_written_the_way_the_projects_formatter_wants_it(
+    project: Path, count: int
+) -> None:
+    """One module is the common case, and the one where a tuple is formatted differently."""
+    import subprocess
+    import sys
+
+    for name in ["billing", "catalog", "orders"][:count]:
+        assert runner.invoke(app, ["add", "module", name]).exit_code == 0
+
+    listing = project / "modules/__init__.py"
+    check = [sys.executable, "-m", "ruff", "format", "--check", "--no-cache", str(listing)]
+    done = subprocess.run(check, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stdout + listing.read_text()
+    assert len(find_project().modules()) == count
 
 
 def test_add_module_with_example_adds_a_resource_its_migration_and_tests(project: Path) -> None:

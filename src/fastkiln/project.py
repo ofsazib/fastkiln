@@ -99,8 +99,15 @@ class Project:
 
     def write_modules(self, modules: list[str]) -> None:
         path = self.root / MODULES_FILE
-        items = "".join(f'    "{name}",\n' for name in modules)
-        assignment = f"MODULES: tuple[str, ...] = (\n{items})"
+        # Written the way ruff formats it, or the project's own format check would fail: one name
+        # stays on the line, since its comma is what makes it a tuple, not a request to wrap.
+        if len(modules) == 1:
+            assignment = f'MODULES: tuple[str, ...] = ("{modules[0]}",)'
+        else:
+            items = "".join(f'    "{name}",\n' for name in modules)
+            assignment = (
+                f"MODULES: tuple[str, ...] = (\n{items})" if modules else "MODULES: tuple[str, ...] = ()"
+            )
         source, count = _MODULES_ASSIGNMENT.subn(assignment, path.read_text(), count=1)
         if count != 1:
             raise ProjectError(f"{MODULES_FILE} has no MODULES tuple to update")
